@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Subcommands: `roadie token` and `roadie tls status`. Anything starting
+// Subcommands: `roadie token`, `roadie device`, `roadie tls status` and `roadie enroll`. Anything starting
 // with a dash is the server's own flags.
 func runCommand(name string, args []string) int {
 	switch name {
@@ -24,6 +24,8 @@ func runCommand(name string, args []string) int {
 		return tokenCommand(args)
 	case "tls":
 		return tlsCommand(args)
+	case "device":
+		return deviceCommand(args)
 	case "enroll":
 		if code := serviceAccountHint(name); code != 0 {
 			return code
@@ -32,6 +34,8 @@ func runCommand(name string, args []string) int {
 	case "help":
 		fmt.Println("usage: roadie [flags]            run the server (roadie -h for the flags)\n" +
 			"       roadie token [--rotate]  show the local admin token (--auth token)\n" +
+			"       roadie device            show the device's label, model, device name, OS version and platform\n" +
+			"       sudo roadie device --label TEXT --device-name NAME ...   set them and restart Roadie\n" +
 			"       roadie tls status --tls-cert FILE [--tls-key FILE]\n" +
 			"       roadie enroll [URL] --code CODE   join a Vibium Station (roadie enroll -h)")
 		return 0

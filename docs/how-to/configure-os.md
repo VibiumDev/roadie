@@ -96,7 +96,8 @@ Every run, both kinds:
   `--gadget` or `--boards`, and `--label`, `--model`, `--device-name` and
   `--os-version` when you give them, which replace their earlier values.
   So when a Pi moves to another phone, run the script again with the new
-  phone's names.
+  phone's names, or use `sudo roadie device`
+  ([The device's details](run-roadie.md#the-devices-details)).
 - Restarts Roadie if it was running.
 
 `--gadget` also:

@@ -58,6 +58,21 @@ on the other end, and [Connect a Phone](connect-a-phone.md) covers what each
 phone needs. [`machine-setup`](configure-os.md#updating) writes the file the
 first time only, so your edits survive updates.
 
+### The device's details
+
+`roadie device` shows the device's label, model, device name, OS version
+and platform. With flags it sets them in `/etc/default/roadie` and restarts
+Roadie, which tells its stations the new details as it reconnects:
+
+```bash
+roadie device
+sudo roadie device --label "Galaxy S21 #3" --model "Galaxy S21" --device-name galaxy_s21_3 --os-version 15
+```
+
+The device name is the phone's station address, `rig/galaxy_s21_3`, so give
+each phone its own; a hold on the old address ends with the restart.
+`--no-restart` changes the file only.
+
 ## Who may connect
 
 Roadie's command line says who may use its pages and API:
