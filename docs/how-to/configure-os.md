@@ -35,6 +35,17 @@ The script sets Roadie up for an Android phone. For an iPhone, add
 bash machine-setup --gadget --platform ios
 ```
 
+To name the phone on a station at the same time, add `--label`, `--model`
+and `--device-name`:
+
+```bash
+bash machine-setup --gadget --label "Galaxy S21 #3" --model "Galaxy S21" --device-name galaxy_s21_3
+```
+
+A station shows these as **Galaxy S21 #3**, then *phone · Android ·
+galaxy_s21_3*. The device name is the phone's station address,
+`rig/galaxy_s21_3`, so give each phone its own.
+
 Run it as your normal user, not with `sudo`; the script uses `sudo` where
 it needs to, and the service it installs runs as its own `roadie` account. A first run takes around
 ten minutes, most of it upgrading packages and fetching Go. It reboots at
@@ -45,6 +56,10 @@ the end; add `--noreboot` to read the output first.
 | `--platform OS` | `android` | Target OS: `android`, `ios`, `mac`, `windows`, `linux` |
 | `--name NAME` | hostname | Roadie's name on the network and in the browser tab |
 | `--port N` | `8080` | HTTP port |
+| `--label TEXT` | `phone` | The phone's name for people on a station |
+| `--model TEXT` | | The phone's model, shown on a station and told to agents |
+| `--device-name NAME` | `phone` | The phone's station address, `rig/NAME`: lowercase letters, digits, `_` or `-`, starting with a letter |
+| `--os-version V` | | The version the phone runs, shown on a station and told to agents |
 | `--no-network` | | `--gadget`: don't share this Pi's Ethernet with the phone |
 | `--dev` | | Also install the test tooling (`make setup`: browser, X server, VNC) |
 | `--dir PATH` | `~/Projects/roadie` | Where the checkout lives |
@@ -78,7 +93,11 @@ Every run, both kinds:
   ROADIE_ARGS="--hid-backend linux-gadget --platform android --name roadie-01 --port 8080 --auth token"
   ```
   After that it keeps the file, apart from `--hid-backend`, which follows
-  `--gadget` or `--boards`.
+  `--gadget` or `--boards`, and `--label`, `--model`, `--device-name` and
+  `--os-version` when you give them, which replace their earlier values.
+  So when a Pi moves to another phone, run the script again with the new
+  phone's names, or use `sudo roadie device`
+  ([The device's details](run-roadie.md#the-devices-details)).
 - Restarts Roadie if it was running.
 
 `--gadget` also:

@@ -66,7 +66,10 @@ API call gets `401` with `WWW-Authenticate: Bearer` and sends
 `Authorization: Bearer <token>` instead. Twenty wrong tokens from one
 address in ten minutes are refused with `429`. `/logout` clears the cookie.
 `roadie token` prints the token; `roadie token --rotate` replaces it and
-signs every browser out. With the other `--auth` modes `/login` just goes to
+signs every browser out. (`roadie device` shows the device's label, model,
+device name, OS version and platform; `sudo roadie device --label ...` sets
+them in `/etc/default/roadie` and restarts Roadie:
+[docs/how-to/run-roadie.md](docs/how-to/run-roadie.md#the-devices-details).) With the other `--auth` modes `/login` just goes to
 `/`.
 
 ### Requests from another origin

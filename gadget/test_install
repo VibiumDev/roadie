@@ -159,6 +159,23 @@ out=$(DESTDIR="$ROOT" bash "$ms" --gadget --dry-run 2>&1) && \
 	grep -q 'Keeping /etc/default/roadie (ROADIE_ARGS="--hid-backend linux-gadget --platform android --port 8081")' <<<"$out" \
 	&& pass "machine-setup --gadget over a gadget install: arguments kept" \
 	|| fail "machine-setup --gadget over a gadget install: $out"
+# The device flags: written on a first run, set over earlier values on a later one.
+echo 'ROADIE_ARGS="--hid-backend linux-gadget --port 8081 --label \"Old phone\" --device-name=old_1 --fps 10"' >"$ROOT/etc/default/roadie"
+out=$(DESTDIR="$ROOT" bash "$ms" --gadget --dry-run --label "Galaxy S21 #4" --device-name galaxy_s21_4 2>&1) && \
+	grep -q "Set the device in /etc/default/roadie: ROADIE_ARGS=\"--hid-backend linux-gadget --port 8081 --fps 10 --label 'Galaxy S21 #4' --device-name galaxy_s21_4\"" <<<"$out" \
+	&& pass "machine-setup --label --device-name over an install: earlier values replaced, the rest kept" \
+	|| fail "machine-setup device flags over an install: $out"
+rm -f "$ROOT/etc/default/roadie"
+out=$(DESTDIR="$ROOT" bash "$ms" --gadget --dry-run --name t1 --label "Galaxy S21 #3" --model "Galaxy S21" --device-name galaxy_s21_3 --os-version 15 2>&1) && \
+	grep -q "ROADIE_ARGS=\"--hid-backend linux-gadget --platform android --name t1 --port 8080 --auth token --label 'Galaxy S21 #3' --model 'Galaxy S21' --device-name galaxy_s21_3 --os-version 15\"" <<<"$out" \
+	&& pass "machine-setup --label --model --device-name --os-version: written, quoted where needed" \
+	|| fail "machine-setup device flags: $out"
+if bash "$ms" --gadget --dry-run --device-name Galaxy_3 >/dev/null 2>&1 || bash "$ms" --gadget --dry-run --label "AT&T" >/dev/null 2>&1 \
+	|| bash "$ms" --gadget --dry-run --label "it's" >/dev/null 2>&1; then
+	fail "machine-setup accepted a bad --device-name or --label"
+else
+	pass "machine-setup refuses a bad --device-name or --label"
+fi
 rm -f "$ROOT/etc/default/roadie"
 if bash "$ms" --dry-run >/dev/null 2>&1 || bash "$ms" --gadget --platform palm --dry-run >/dev/null 2>&1; then
 	fail "machine-setup accepted a missing mode or a bad platform"
