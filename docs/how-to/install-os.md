@@ -54,9 +54,56 @@ Click **NEXT** after each screen.
 - **Wi-Fi**: leave blank and use Ethernet, especially on a phone host.
   Fill it in only for a bench Pi with no cable.
 - **Remote access**: turn on **SSH**. For more than one Pi, choose
-  **public-key authentication** and paste your public key; password
-  authentication is fine for one.
+  **public-key authentication** and paste your public key
+  ([Make a key for your Roadies](#make-a-key-for-your-roadies));
+  password authentication is fine for one.
 - **Raspberry Pi Connect**: leave off.
+
+### Make a key for your Roadies
+
+A key used only for your Roadies, made on the computer you log in from.
+Give it a passphrase when asked; the comment after `-C` is a label that
+ends up on every Pi, so it names the key and its owner rather than an email
+address:
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/roadie_admin -C "roadie-admin@alex"
+```
+
+On a Mac, keep the passphrase in the keychain so you type it once:
+
+```bash
+ssh-add --apple-use-keychain ~/.ssh/roadie_admin
+```
+
+(On Linux, `ssh-add ~/.ssh/roadie_admin` keeps it for the session.) Tell
+SSH to use the key for your Roadies by adding this to `~/.ssh/config`,
+with your hostnames' pattern:
+
+```
+Host roadie-*.local
+    IdentityFile ~/.ssh/roadie_admin
+    IdentitiesOnly yes
+    AddKeysToAgent yes
+    UseKeychain yes
+```
+
+(`UseKeychain` is macOS only; leave it out on Linux.) Then copy the public
+key, `~/.ssh/roadie_admin.pub`, into Imager; on a Mac,
+`pbcopy < ~/.ssh/roadie_admin.pub` puts it on the clipboard. The private
+key, `~/.ssh/roadie_admin`, never leaves your computer.
+
+When several people look after the Pis, each makes their own key and
+sends you its public half. Imager takes one key; add the others to the Pi's
+`~/.ssh/authorized_keys`, one per line, from a computer that can already
+log in:
+
+```bash
+ssh <username>@roadie-01.local 'cat >> ~/.ssh/authorized_keys' < their_key.pub
+```
+
+Removing one person's line then shuts out only them. Turning password logins off on a
+running Pi is in [Harden the Pi](harden-the-pi.md#ssh-with-keys-only).
 
 ## 6. Write
 
