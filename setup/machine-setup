@@ -11,6 +11,11 @@
 #   --platform OS   target OS for roadie's --platform (default: android)
 #   --name NAME     roadie's --name, its mDNS/browser-tab name (default: hostname)
 #   --port N        HTTP port (default: 8080)
+#   --label TEXT    the device's name for people on a station, such as "Galaxy S21 #3"
+#   --model TEXT    the device's model, such as "Galaxy S21", shown on a station and told to agents
+#   --device-name NAME  the device's station address, rig/NAME: lowercase letters,
+#                   digits, _ or -, starting with a letter, such as galaxy_s21_3 (default: phone)
+#   --os-version V  the version the device runs, such as "15"
 #   --dir PATH      where the Roadie checkout lives (default: ~/Projects/roadie)
 #   --branch NAME   branch to check out (default: main)
 #   --no-network    --gadget only: do not share this Pi's Ethernet with the phone
@@ -21,7 +26,9 @@
 #   --dry-run       print what would be done, change nothing
 #
 # Run it again at any time to update: it rebuilds and restarts Roadie without
-# rebooting, and leaves settings in /etc/roadie and /etc/default/roadie alone.
+# rebooting, and leaves settings in /etc/roadie and /etc/default/roadie alone,
+# except --label, --model, --device-name and --os-version when given: those
+# are set in /etc/default/roadie, for a Pi that moves to another phone.
 # A copy outside the checkout pulls first; run from inside one, "git pull" first.
 # Guides: docs/how-to/install-os.md, docs/how-to/configure-os.md
 
@@ -32,6 +39,7 @@ MODE=""
 PLATFORM=android
 NAME=""
 PORT=8080
+DEVICE=()   # roadie's device flags, as given: --label, --model, --device-name, --os-version
 DIR="$HOME/Projects/roadie"
 BRANCH=main
 NETWORK=1
@@ -40,7 +48,7 @@ UPGRADE=1
 REBOOT=1
 DRY_RUN=0
 
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -49,6 +57,7 @@ while [ $# -gt 0 ]; do
 		--platform) PLATFORM=${2:?--platform needs a value}; shift 2 ;;
 		--name) NAME=${2:?--name needs a value}; shift 2 ;;
 		--port) PORT=${2:?--port needs a value}; shift 2 ;;
+		--label|--model|--device-name|--os-version) DEVICE+=("$1" "${2:?$1 needs a value}"); shift 2 ;;
 		--dir) DIR=${2:?--dir needs a value}; shift 2 ;;
 		--branch) BRANCH=${2:?--branch needs a value}; shift 2 ;;
 		--no-network) NETWORK=0; shift ;;
@@ -99,6 +108,40 @@ must() { # must "what" cmd...: run, and stop everything if it fails
 
 section() { echo; echo "$*"; }
 
+# device_args: the device flags as roadie arguments, a value with spaces in
+# single quotes (systemd keeps a quoted value as one argument).
+device_args() {
+	local out="" i v
+	for ((i = 0; i < ${#DEVICE[@]}; i += 2)); do
+		v=${DEVICE[i + 1]}
+		[[ "$v" =~ ^[A-Za-z0-9_.,:/+=@%-]+$ ]] || v="'$v'"
+		out+="${out:+ }${DEVICE[i]} $v"
+	done
+	echo "$out"
+}
+
+# with_device ARGS: ARGS with each given device flag set to its new value,
+# dropping any earlier value of that flag (written as "--flag v", "--flag=v",
+# or quoted).
+with_device() {
+	python3 - "$1" "${DEVICE[@]}" <<'PY'
+import re, shlex, sys
+args = shlex.split(sys.argv[1].replace('\\"', '"'))
+new = sys.argv[2:]
+names = set(new[::2])
+out, i = [], 0
+while i < len(args):
+    name = args[i].split("=", 1)[0]
+    if name in names:
+        i += 1 if "=" in args[i] else 2
+        continue
+    out.append(args[i])
+    i += 1
+out += new
+print(" ".join(a if re.fullmatch(r"[A-Za-z0-9_.,:/+=@%-]+", a) else "'" + a + "'" for a in out))
+PY
+}
+
 # ---- checks ------------------------------------------------------------------
 if [ -z "$MODE" ]; then
 	echo "Say which hardware drives the target: --gadget or --boards (see --help)." >&2
@@ -112,6 +155,16 @@ case "$PLATFORM" in android|ios|mac|windows|linux) ;; *)
 	echo "--platform must be android, ios, mac, windows or linux" >&2; exit 2 ;;
 esac
 [[ "$PORT" =~ ^[0-9]+$ ]] || { echo "--port must be a number" >&2; exit 2; }
+for ((i = 0; i < ${#DEVICE[@]}; i += 2)); do
+	flag=${DEVICE[i]} value=${DEVICE[i + 1]}
+	if [ "$flag" = --device-name ]; then
+		[[ "$value" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || {
+			echo "--device-name must be 1 to 32 lowercase letters, digits, _ or -, starting with a letter" >&2; exit 2; }
+	elif [[ "$value" == *[\'\"\\\|\&]* || "$value" == *$'\n'* ]]; then
+		# They go inside ROADIE_ARGS="..." in single quotes, and through sed.
+		echo "$flag cannot contain quotes, \\, | or &" >&2; exit 2
+	fi
+done
 NAME=${NAME:-$(hostname)}
 USER_NAME=$(id -un)
 
@@ -136,6 +189,7 @@ echo "Hardware:  $([ "$MODE" = gadget ] && echo "linux-gadget (this Pi's USB-C p
 echo "Run by:    $USER_NAME (roadie.service runs as the roadie account)"
 echo "Checkout:  $DIR$([ "$IN_CHECKOUT" = 1 ] && echo " (this one, not pulled)")"
 echo "Roadie:    --platform $PLATFORM --name $NAME --port $PORT"
+[ ${#DEVICE[@]} -gt 0 ] && echo "Device:    $(device_args)"
 [ "$MODE" = gadget ] && echo "Network:   $([ "$NETWORK" = 1 ] && echo "phone gets internet through this Pi's Ethernet" || echo "not shared with the phone")"
 [ "$DEV" = 1 ] && echo "Extras:    test tooling (make setup)"
 [ "$DRY_RUN" = 1 ] && echo "Dry run:   printing commands only"
@@ -215,6 +269,7 @@ BACKEND_ARG=""
 # --auth token: the LAN needs the local admin token (roadie token) to use the
 # pages and API; without it roadie would listen on localhost only.
 ARGS="${BACKEND_ARG}--platform $PLATFORM --name $NAME --port $PORT --auth token"
+[ ${#DEVICE[@]} -gt 0 ] && ARGS+=" $(device_args)"
 write_defaults() {
 	printf '# Arguments for roadie.service. Edit, then: sudo systemctl restart roadie\nROADIE_ARGS="%s"\n' \
 		"$ARGS" | sudo tee "$DEFAULTS" >/dev/null
@@ -226,11 +281,18 @@ if [ -f "$DEFAULTS" ] && grep -q '^ROADIE_ARGS=' "$DEFAULTS"; then
 	have=rp2040
 	[[ " $current " =~ [[:space:]]--hid-backend[=[:space:]]+([a-z0-9-]+) ]] && have=${BASH_REMATCH[1]}
 	if [ "$have" = "$BACKEND" ]; then
-		echo "  ▸ Keeping /etc/default/roadie (ROADIE_ARGS=\"$current\")"
+		ARGS=$current
 	else
 		rest=$(echo " $current " | sed -E 's/[[:space:]]--hid-backend([=[:space:]]+)[a-z0-9-]+/ /g' | tr -s ' ' | sed 's/^ //;s/ $//')
 		ARGS="--hid-backend $BACKEND${rest:+ $rest}"
+	fi
+	[ ${#DEVICE[@]} -gt 0 ] && ARGS=$(with_device "$ARGS")
+	if [ "$ARGS" = "$current" ]; then
+		echo "  ▸ Keeping /etc/default/roadie (ROADIE_ARGS=\"$current\")"
+	elif [ "$have" != "$BACKEND" ]; then
 		step "Switch /etc/default/roadie to $BACKEND: ROADIE_ARGS=\"$ARGS\"" replace_args
+	else
+		step "Set the device in /etc/default/roadie: ROADIE_ARGS=\"$ARGS\"" replace_args
 	fi
 else
 	step "Write /etc/default/roadie: ROADIE_ARGS=\"$ARGS\"" write_defaults

@@ -210,7 +210,8 @@ The [API reference](../../API.md) has the details under "Video and sound in a re
 
 The device's `--label`, `--device-name`, `--model` and `--os-version` go in
 `/etc/default/roadie`. The service tells the station what they say each time
-it connects.
+it connects. `machine-setup` sets them too:
+[Configure Raspberry Pi OS](configure-os.md#3-run-it).
 
 What the station may do is yours to edit in
 `/var/lib/roadie/.config/roadie/rig.json`:
