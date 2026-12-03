@@ -97,6 +97,20 @@ Nothing to turn on. The HID board registers as a touchscreen, so taps,
 drags and two-finger gestures work directly, and `--platform android`
 defaults to touch input.
 
+### Samsung
+
+While a Samsung phone is locked, it sends a clock to HDMI instead of its
+own screen, so roadie can't see the lock screen or tell whether a swipe
+unlocked it. On a test phone, turn the lock screen off and keep the screen
+on:
+
+| Setting | Where | Set to | Why |
+|---|---|---|---|
+| Screen lock type | Settings → Lock screen | None | Waking the phone goes straight to its screen, which roadie can see |
+| Stay awake | Settings → Developer options | On | The screen stays on while the phone charges, which it does on the hub |
+
+If the screen does turn off, the Lock button in `/drive` wakes it.
+
 ## Check it
 
 ```bash
