@@ -633,3 +633,68 @@ func TestGadgetUSBDevices(t *testing.T) {
 		})
 	}
 }
+
+func TestGadgetReattachesAPhoneThatGaveUp(t *testing.T) {
+	g, fg := NewTestGadgetHID(t, true)
+	g.softGap = 0
+	now := time.Unix(1_000_000, 0)
+	g.now = func() time.Time { return now }
+	path := fg.paths.udcAttr(FakeUDC, "soft_connect")
+	tried := func() bool {
+		b, _ := os.ReadFile(path)
+		fg.write(path, "")
+		return string(b) == "connect"
+	}
+	at := func(d time.Duration) bool {
+		now = time.Unix(1_000_000, 0).Add(d)
+		g.Refresh()
+		return tried()
+	}
+
+	fg.SetState("not attached")
+	for _, step := range []struct {
+		at   time.Duration
+		want bool
+	}{
+		{0, false},
+		{9 * time.Second, false},
+		{10 * time.Second, true}, // first try after 10 s off USB
+		{39 * time.Second, false},
+		{40 * time.Second, true}, // then 30 s later
+		{99 * time.Second, false},
+		{100 * time.Second, true}, // then a minute
+		{399 * time.Second, false},
+		{400 * time.Second, true}, // then every 5 minutes
+		{700 * time.Second, true},
+	} {
+		if got := at(step.at); got != step.want {
+			t.Fatalf("at %s: re-enumerated %v, want %v", step.at, got, step.want)
+		}
+	}
+
+	fg.SetState("configured")
+	if at(701*time.Second) || g.reattaches != 0 || !g.offSince.IsZero() {
+		t.Fatalf("after the phone came back: tries %d, offSince %v", g.reattaches, g.offSince)
+	}
+	// A fresh drop starts the schedule again from 10 s.
+	fg.SetState("not attached")
+	if at(800*time.Second) || at(809*time.Second) || !at(810*time.Second) {
+		t.Error("a second drop did not restart the schedule at 10 s")
+	}
+}
+
+func TestGadgetLeavesASuspendedPhoneAlone(t *testing.T) {
+	g, fg := NewTestGadgetHID(t, true)
+	g.softGap = 0
+	now := time.Unix(1_000_000, 0)
+	g.now = func() time.Time { return now }
+	path := fg.paths.udcAttr(FakeUDC, "soft_connect")
+	fg.SetState("suspended")
+	for i := 0; i <= 3600; i += 10 {
+		now = time.Unix(1_000_000, 0).Add(time.Duration(i) * time.Second)
+		g.Refresh()
+	}
+	if b, _ := os.ReadFile(path); len(b) != 0 {
+		t.Errorf("re-enumerated a suspended phone: soft_connect %q", b)
+	}
+}

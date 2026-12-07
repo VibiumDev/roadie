@@ -20,6 +20,8 @@ import (
 // reports straight to the /dev/hidgN nodes of the "roadie" configfs gadget,
 // which gadget/roadie-gadget creates at boot. Roadie never creates, binds or
 // removes the gadget itself, so restarting it never re-enumerates the phone.
+// It does drop and restore the pull-up (soft_connect) when asked, and on its
+// own when a phone has been off USB too long (see watchAttach).
 
 const GadgetName = "roadie"
 
@@ -40,6 +42,17 @@ const (
 	gadgetShutdownWait  = 2 * time.Second
 	softConnectGap      = time.Second
 )
+
+// reattachWaits is how long the phone may stay off USB before Roadie
+// re-enumerates the gadget, then between tries. A phone that drops USB
+// (an eSIM install, a reboot) can retry for a few seconds and then give up
+// for good, leaving touch and keyboard dead until someone resets the gadget.
+// Re-enumerating with nothing attached is harmless, so tries go on, slowly.
+var reattachWaits = []time.Duration{10 * time.Second, 30 * time.Second, time.Minute, 5 * time.Minute}
+
+// reattachLogEvery: once tries are reattachWaits' last apart, log one in
+// this many (hourly) rather than every one.
+const reattachLogEvery = 12
 
 var (
 	// ESHUTDOWN from f_hid: no host has selected our configuration.
@@ -174,6 +187,15 @@ type GadgetHID struct {
 	cleanPending bool
 	carrierDowns int // last carrier_down_count of the gadget's netdev; -1 unknown
 
+	// Monitor-only: the phone off USB (see watchAttach). offSince is zero
+	// while it is attached or merely suspended.
+	offSince   time.Time
+	lastTry    time.Time
+	reattaches int
+
+	now     func() time.Time
+	softGap time.Duration // between dropping and restoring the pull-up
+
 	// reenumerated: evidence the phone has enumerated us afresh since we
 	// last saw it configured -- the Ethernet function lost carrier, or a
 	// write found no host. A replug can complete between two polls and
@@ -211,6 +233,8 @@ func newGadgetHID(paths gadgetPaths, open func(string) (reportDevice, error)) *G
 
 		cleanPending: true,
 		carrierDowns: -1,
+		now:          time.Now,
+		softGap:      softConnectGap,
 		ctx:          ctx,
 		cancel:       cancel,
 		done:         make(chan struct{}),
@@ -348,6 +372,7 @@ func (g *GadgetHID) Refresh() {
 	}
 
 	g.setUSBState(state)
+	g.watchAttach(udc, state)
 	if state == "configured" {
 		if g.cleanPending && open == want {
 			// Whatever was held when the last roadie stopped -- killed in
@@ -803,26 +828,72 @@ func (g *GadgetHID) releaseLocked(f *hidFunction, timeout time.Duration, force b
 
 // ResetHID makes the phone see the whole gadget unplugged and plugged back
 // in, by dropping and restoring the controller's pull-up. Device nodes, the
-// sound card and the network interface all survive. This is for exceptional
-// recovery and runs only when asked (POST /api/usb/reset).
+// sound card and the network interface all survive. It runs when asked
+// (POST /api/usb/reset); watchAttach does the same on its own.
 func (g *GadgetHID) ResetHID() error {
 	udc := g.Port()
 	if udc == "" {
 		return errors.New("the USB gadget is not bound to a controller (sudo roadie-gadget up)")
 	}
+	return g.reenumerate(udc, "requested", true)
+}
+
+func (g *GadgetHID) reenumerate(udc, why string, logIt bool) error {
 	path := g.paths.udcAttr(udc, "soft_connect")
 	if err := os.WriteFile(path, []byte("disconnect"), 0); err != nil {
 		return fmt.Errorf("re-enumerate: %w (roadie's user needs the roadie group, "+
 			"or run: sudo roadie-gadget reset)", err)
 	}
-	log.Printf("USB gadget: re-enumerating on %s (requested)", udc)
-	time.Sleep(softConnectGap)
+	if logIt {
+		log.Printf("USB gadget: re-enumerating on %s (%s)", udc, why)
+	}
+	time.Sleep(g.softGap)
 	if err := os.WriteFile(path, []byte("connect"), 0); err != nil {
 		return fmt.Errorf("reconnect after re-enumerate: %w", err)
 	}
 	g.resetInputState()
 	g.nudge()
 	return nil
+}
+
+// watchAttach re-enumerates the gadget when the phone has been off USB for
+// reattachWaits[0], and again after each later wait, until it attaches.
+// Suspended is not off: the phone is asleep and still holds us.
+func (g *GadgetHID) watchAttach(udc, state string) {
+	if udc == "" || state == "configured" || state == "suspended" {
+		if state == "configured" && g.reattaches > 0 {
+			log.Printf("USB gadget: phone back after %d automatic re-enumeration(s), %s off USB",
+				g.reattaches, g.now().Sub(g.offSince).Round(time.Second))
+		}
+		g.offSince, g.lastTry, g.reattaches = time.Time{}, time.Time{}, 0
+		return
+	}
+	now := g.now()
+	if g.offSince.IsZero() {
+		g.offSince = now
+		return
+	}
+	since := g.offSince
+	if !g.lastTry.IsZero() {
+		since = g.lastTry
+	}
+	if now.Sub(since) < reattachWaits[min(g.reattaches, len(reattachWaits)-1)] {
+		return
+	}
+	g.reattaches++
+	g.lastTry = now
+	n := g.reattaches
+	logIt := n <= len(reattachWaits) || n%reattachLogEvery == 0
+	why := fmt.Sprintf("phone off USB for %s, state %q; automatic try %d",
+		now.Sub(g.offSince).Round(time.Second), state, n)
+	if n == len(reattachWaits) {
+		why += fmt.Sprintf("; retrying every %s, logged hourly", reattachWaits[len(reattachWaits)-1])
+	}
+	if err := g.reenumerate(udc, why, logIt); err != nil {
+		g.logChange("reattach", "USB gadget: automatic re-enumerate failed: "+err.Error())
+		return
+	}
+	g.logChange("reattach", "")
 }
 
 // USBDevices names what the gadget presents to the phone, as a reset
