@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# roadie-gadget-trace: keep a small kernel trace of the USB gadget, to see
+# what the Pi's USB controller was doing when a phone dropped off USB.
+#
+#   sudo roadie-gadget-trace start   start tracing (until reboot or stop)
+#   sudo roadie-gadget-trace dump    print what was traced, oldest first
+#   sudo roadie-gadget-trace stop    stop and free the buffer
+#
+# It traces into its own instance (/sys/kernel/tracing/instances/roadie), so
+# it doesn't disturb other tracing. Only rare events are kept: the gadget's
+# state changes, connects and disconnects, endpoints enabled, disabled,
+# halted or flushed, every control (ep0) request, and any request on any
+# endpoint that finished with an error. Normal audio and input traffic is
+# filtered out in the kernel, so a 4 MB buffer covers hours.
+
+set -euo pipefail
+
+T=/sys/kernel/tracing
+[ -d "$T/events" ] || T=/sys/kernel/debug/tracing
+I="$T/instances/roadie"
+E="$I/events/gadget"
+
+die() { echo "roadie-gadget-trace: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "run it with sudo"
+[ -d "$T/events/gadget" ] || die "this kernel has no gadget trace events"
+
+on() { echo 1 > "$E/$1/enable"; }
+
+case "${1:-}" in
+start)
+	[ -d "$I" ] || mkdir "$I"
+	echo 0 > "$I/tracing_on"
+	echo 4096 > "$I/buffer_size_kb"
+	echo > "$I/trace"
+	for ev in usb_gadget_set_state usb_gadget_connect usb_gadget_disconnect \
+		usb_gadget_vbus_connect usb_gadget_vbus_disconnect usb_gadget_vbus_draw \
+		usb_gadget_wakeup usb_gadget_activate usb_gadget_deactivate \
+		usb_ep_enable usb_ep_disable usb_ep_set_halt usb_ep_clear_halt \
+		usb_ep_set_wedge usb_ep_fifo_flush usb_ep_dequeue; do
+		on "$ev"
+	done
+	echo 'name == "ep0"' > "$E/usb_ep_queue/filter"
+	on usb_ep_queue
+	echo 'name == "ep0" || status != 0 || ret != 0' > "$E/usb_gadget_giveback_request/filter"
+	on usb_gadget_giveback_request
+	echo 1 > "$I/tracing_on"
+	echo "tracing the USB gadget; read it with: sudo $0 dump"
+	;;
+dump)
+	[ -d "$I" ] || die "not tracing (sudo $0 start)"
+	# Kernel timestamps are seconds since boot; print wall-clock time too.
+	boot=$(awk '/^btime/ {print $2}' /proc/stat)
+	awk -v boot="$boot" '
+		/^#/ { next }
+		match($0, /[0-9]+\.[0-9]+:/) {
+			t = substr($0, RSTART, RLENGTH - 1)
+			s = int(t); us = substr(t, index(t, ".") + 1)
+			printf "%s.%s %s\n", strftime("%H:%M:%S", boot + s), substr(us, 1, 3), substr($0, RSTART + RLENGTH + 1)
+		}' "$I/trace"
+	;;
+stop)
+	[ -d "$I" ] || exit 0
+	echo 0 > "$I/tracing_on"
+	for f in "$E"/*/enable; do echo 0 > "$f"; done
+	rmdir "$I"
+	echo "stopped"
+	;;
+*)
+	sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+	exit 2
+	;;
+esac
