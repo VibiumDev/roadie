@@ -54,6 +54,17 @@ var reattachWaits = []time.Duration{3 * time.Second, 30 * time.Second, time.Minu
 // this many (hourly) rather than every one.
 const reattachLogEvery = 12
 
+// After a fresh enumeration an Android phone checks the gadget's audio
+// within about 3 s. A phone that resets its USB link on its own sometimes
+// sets up only the input devices on the way back, and then never uses the
+// Pi's microphone or speaker until a real unplug. audioSetupWait is how long
+// Roadie waits for that check before replugging; audioReplugEvery keeps it
+// from replugging over and over a phone that never checks.
+const (
+	audioSetupWait   = 10 * time.Second
+	audioReplugEvery = 2 * time.Minute
+)
+
 var (
 	// ESHUTDOWN from f_hid: no host has selected our configuration.
 	errUSBNotConfigured = errors.New("no phone has enumerated the USB gadget (is it plugged in?)")
@@ -193,6 +204,13 @@ type GadgetHID struct {
 	lastTry    time.Time
 	reattaches int
 
+	// Monitor-only: the audio check (see checkAudio). audioWait is when a
+	// fresh enumeration started the wait; zero when not waiting.
+	audioSeen       func() time.Time // when the phone last touched the audio; nil: no check
+	audioWait       time.Time
+	lastAudioReplug time.Time
+	audioReplugged  bool
+
 	now     func() time.Time
 	softGap time.Duration // between dropping and restoring the pull-up
 
@@ -245,6 +263,13 @@ func newGadgetHID(paths gadgetPaths, open func(string) (reportDevice, error)) *G
 	g.serial.Store("")
 	return g
 }
+
+// SetAudioCheck has Roadie replug the gadget when a phone comes back from a
+// reconnect without setting up its audio. seen says when the phone last
+// opened, closed or checked the gadget's audio (GadgetAudio.PhoneAudioAt).
+// For Android, which always checks a USB audio device it sets up. Call it
+// before Run.
+func (g *GadgetHID) SetAudioCheck(seen func() time.Time) { g.audioSeen = seen }
 
 // SetMic connects the gadget microphone that SendAudio feeds.
 func (g *GadgetHID) SetMic(m micSink) {
@@ -373,6 +398,7 @@ func (g *GadgetHID) Refresh() {
 
 	g.setUSBState(state)
 	g.watchAttach(udc, state)
+	g.checkAudio(udc, state)
 	if state == "configured" {
 		if g.cleanPending && open == want {
 			// Whatever was held when the last roadie stopped -- killed in
@@ -410,6 +436,10 @@ func (g *GadgetHID) setUSBState(state string) {
 		log.Printf("USB gadget: phone attached (enumerated)")
 		g.resetInputState()
 		g.cleanPending = false
+		if g.audioSeen != nil {
+			// The enumeration happened up to a poll ago.
+			g.audioWait = g.now().Add(-gadgetPollInterval)
+		}
 	case first:
 		log.Printf("USB gadget: no phone attached yet (state: %s)", orGone(state))
 	case state == "suspended":
@@ -854,6 +884,44 @@ func (g *GadgetHID) reenumerate(udc, why string, logIt bool) error {
 	g.resetInputState()
 	g.nudge()
 	return nil
+}
+
+// checkAudio replugs the gadget once when a phone that has just enumerated
+// doesn't check its audio within audioSetupWait: it came back with input but
+// without the Pi's microphone and speaker. A clean unplug and replug makes it
+// set everything up again.
+func (g *GadgetHID) checkAudio(udc, state string) {
+	if g.audioWait.IsZero() {
+		return
+	}
+	if state != "configured" {
+		g.audioWait = time.Time{} // gone again: the next enumeration starts over
+		return
+	}
+	now := g.now()
+	if seen := g.audioSeen(); !seen.Before(g.audioWait) {
+		if g.audioReplugged {
+			log.Printf("USB gadget: phone set up audio after the replug")
+			g.audioReplugged = false
+		}
+		g.audioWait = time.Time{}
+		return
+	}
+	if now.Sub(g.audioWait) < audioSetupWait {
+		return
+	}
+	g.audioWait = time.Time{}
+	if !g.lastAudioReplug.IsZero() && now.Sub(g.lastAudioReplug) < audioReplugEvery {
+		log.Printf("USB gadget: phone set up input but not audio again; not replugging again until %s (USB reset does it now)",
+			g.lastAudioReplug.Add(audioReplugEvery).Format("15:04:05"))
+		g.audioReplugged = false
+		return
+	}
+	g.lastAudioReplug = now
+	g.audioReplugged = true
+	if err := g.reenumerate(udc, fmt.Sprintf("phone set up input but not audio within %s", audioSetupWait), true); err != nil {
+		log.Printf("USB gadget: replug for audio failed: %v", err)
+	}
 }
 
 // watchAttach re-enumerates the gadget when the phone has been off USB for

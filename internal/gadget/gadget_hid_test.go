@@ -698,3 +698,83 @@ func TestGadgetLeavesASuspendedPhoneAlone(t *testing.T) {
 		t.Errorf("re-enumerated a suspended phone: soft_connect %q", b)
 	}
 }
+
+func TestGadgetReplugsWhenThePhoneSkipsAudio(t *testing.T) {
+	g, fg := NewTestGadgetHID(t, true)
+	g.softGap = 0
+	t0 := time.Unix(1_000_000, 0)
+	now := t0
+	g.now = func() time.Time { return now }
+	var audio time.Time // when the phone last touched the audio
+	g.SetAudioCheck(func() time.Time { return audio })
+	path := fg.paths.udcAttr(FakeUDC, "soft_connect")
+	replugged := func() bool {
+		b, _ := os.ReadFile(path)
+		fg.write(path, "")
+		return string(b) == "connect"
+	}
+	at := func(d time.Duration) bool {
+		now = t0.Add(d)
+		g.Refresh()
+		return replugged()
+	}
+	reconnect := func(d time.Duration) {
+		fg.SetState("not attached")
+		at(d)
+		fg.SetState("configured")
+		at(d + time.Second)
+	}
+
+	// The phone comes back and checks its audio 3 s later: nothing to do.
+	reconnect(0)
+	audio = t0.Add(4 * time.Second)
+	for _, d := range []time.Duration{4, 8, 12, 20} {
+		if at(d * time.Second) {
+			t.Fatalf("replugged at %ds although the phone set up audio", d)
+		}
+	}
+
+	// It comes back (seen at 101 s, so enumerated from 100 s) without
+	// checking: one replug 10 s on, not before.
+	reconnect(100 * time.Second)
+	if at(109 * time.Second) {
+		t.Fatal("replugged before the 10 s wait was up")
+	}
+	if !at(112 * time.Second) {
+		t.Fatal("no replug for a phone that skipped its audio setup")
+	}
+
+	// Skips again straight after: no second replug within 2 minutes.
+	reconnect(115 * time.Second)
+	if at(130*time.Second) || at(140*time.Second) {
+		t.Fatal("replugged again within 2 minutes")
+	}
+
+	// A drop before the wait is up ends the wait; the next enumeration
+	// starts a new one.
+	reconnect(400 * time.Second)
+	fg.SetState("not attached")
+	at(405 * time.Second)
+	if !g.audioWait.IsZero() {
+		t.Fatal("still waiting for audio from a phone that is off USB")
+	}
+}
+
+func TestGadgetNoAudioCheckWithoutSetAudioCheck(t *testing.T) {
+	g, fg := NewTestGadgetHID(t, true)
+	g.softGap = 0
+	t0 := time.Unix(1_000_000, 0)
+	now := t0
+	g.now = func() time.Time { return now }
+	path := fg.paths.udcAttr(FakeUDC, "soft_connect")
+	fg.SetState("not attached")
+	g.Refresh()
+	fg.SetState("configured")
+	now = t0.Add(time.Second)
+	g.Refresh()
+	now = t0.Add(time.Minute)
+	g.Refresh()
+	if b, _ := os.ReadFile(path); len(b) != 0 {
+		t.Errorf("replugged with no audio check set: %q", b)
+	}
+}

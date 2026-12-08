@@ -55,7 +55,7 @@ var rigAllowlist = rig.Allowlist{
 	{Path: "/api/hid/", Scope: station.ScopeInput},
 	{Path: "/api/settings", Scope: station.ScopeAdmin},
 	{Path: "/api/crop", Scope: station.ScopeAdmin},
-	{Path: "/api/rotate", Scope: station.ScopeInput}, // turning the screen is a controller's move
+	{Path: "/api/rotate", Scope: station.ScopeInput},        // turning the screen is a controller's move
 	{Path: "/api/capture/reset", Scope: station.ScopeInput}, // unsticking the device is a controller's move
 	{Path: "/api/usb/reset", Scope: station.ScopeInput},
 	{Path: "/api/relay/reset", Scope: station.ScopeAdmin},

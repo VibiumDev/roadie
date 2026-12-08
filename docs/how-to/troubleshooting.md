@@ -213,6 +213,21 @@ USB gadget: phone attached (enumerated)
 USB gadget: phone back after 1 automatic re-enumeration(s), 5s off USB
 ```
 
+**The phone stops using Roadie's microphone and speaker after a drop (Android)**
+A phone that resets its USB link on its own sometimes comes back with only
+touch, keyboard and mouse, and keeps its own microphone and speaker until a
+real unplug. After every reconnect an Android phone normally checks Roadie's
+audio within about 3 seconds. Roadie watches for that check, and if it
+doesn't come within 10 seconds it unplugs and replugs once, the same as the
+**USB** reset. It does that at most once every two minutes.
+
+```
+USB gadget: phone attached (enumerated)
+USB gadget: re-enumerating on fe980000.usb (phone set up input but not audio within 10s)
+USB gadget: phone attached (enumerated)
+USB gadget: phone set up audio after the replug
+```
+
 **The relay stops responding on its own**
 Roadie notices and fixes this without being asked. It pings the relay every
 five seconds and waits for the answer, because a board that has stopped

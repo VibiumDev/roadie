@@ -377,6 +377,9 @@ func main() {
 		if gadgetAudio != nil && gadgetAudio.Mic != nil {
 			g.SetMic(gadgetAudio.Mic)
 		}
+		if gadgetAudio != nil && plat == platform.PlatformAndroid {
+			g.SetAudioCheck(gadgetAudio.PhoneAudioAt)
+		}
 		input = g
 		fmt.Printf("🔌 HID: USB gadget %q (linux-gadget backend)\n", gadget.GadgetName)
 	} else {

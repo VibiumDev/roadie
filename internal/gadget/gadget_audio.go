@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -67,9 +69,24 @@ type GadgetAudio struct {
 	Mic     *alsa.MicStream     // nil without a microphone
 	headset *alsa.HeadsetStream // nil without a speaker
 
+	// watch reports the sound card's control changes (alsa.WatchControls);
+	// phoneAudio is when the phone last opened or closed one of its streams.
+	watch      func(ctx context.Context, card int, changed func(name string)) error
+	phoneAudio atomic.Int64 // unix nanoseconds; 0 never
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+}
+
+// PhoneAudioAt is when the phone last opened or closed the gadget's
+// microphone or speaker, including the brief check Android makes when it
+// sets up a USB audio device; zero if it never has since Roadie started.
+func (a *GadgetAudio) PhoneAudioAt() time.Time {
+	if n := a.phoneAudio.Load(); n != 0 {
+		return time.Unix(0, n)
+	}
+	return time.Time{}
 }
 
 // NewGadgetAudio prepares the streams the gadget's audio function has. ab
@@ -81,7 +98,7 @@ func NewGadgetAudio(cfg gadgetAudioConfig, ab *audio.AudioBroadcaster) *GadgetAu
 func newGadgetAudio(cfg gadgetAudioConfig, ab *audio.AudioBroadcaster, procAsound string,
 	open func(int, bool, alsa.PCMParams) (alsa.PCMStream, error)) *GadgetAudio {
 	ctx, cancel := context.WithCancel(context.Background())
-	a := &GadgetAudio{cfg: cfg, procAsound: procAsound, open: open, ctx: ctx, cancel: cancel}
+	a := &GadgetAudio{cfg: cfg, procAsound: procAsound, open: open, watch: alsa.WatchControls, ctx: ctx, cancel: cancel}
 	if cfg.hasMic() {
 		a.Mic = alsa.NewMicStream(cfg.MicRate, cfg.MicChannels)
 	}
@@ -93,6 +110,11 @@ func newGadgetAudio(cfg gadgetAudioConfig, ab *audio.AudioBroadcaster, procAsoun
 
 // Start runs the streams until Shutdown.
 func (a *GadgetAudio) Start() {
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.watchPhone()
+	}()
 	if a.Mic != nil {
 		a.wg.Add(1)
 		go func() {
@@ -106,6 +128,37 @@ func (a *GadgetAudio) Start() {
 			defer a.wg.Done()
 			a.keepOpen("speaker", false, a.cfg.SpkRate, a.cfg.SpkChannels, alsa.HeadsetPeriod, a.headset.Pump)
 		}()
+	}
+}
+
+// watchPhone follows the card's "Playback Rate" and "Capture Rate"
+// controls, which change whenever the phone opens or closes a stream, and
+// keeps watching across the card going away and coming back.
+func (a *GadgetAudio) watchPhone() {
+	lastErr := ""
+	for a.ctx.Err() == nil {
+		err := func() error {
+			card, err := alsa.CardIndex(a.procAsound, a.cfg.CardID)
+			if err != nil {
+				return err
+			}
+			return a.watch(a.ctx, card, func(name string) {
+				if strings.HasSuffix(name, " Rate") {
+					a.phoneAudio.Store(time.Now().UnixNano())
+				}
+			})
+		}()
+		if a.ctx.Err() != nil {
+			return
+		}
+		if msg := fmt.Sprint(err); msg != lastErr {
+			log.Printf("USB audio: watching the phone's audio setup: %s (retrying)", msg)
+			lastErr = msg
+		}
+		select {
+		case <-a.ctx.Done():
+		case <-time.After(time.Second):
+		}
 	}
 }
 
