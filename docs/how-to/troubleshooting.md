@@ -201,16 +201,16 @@ touch, audio and network on the phone together.
 **Touch and keyboard stop on their own (Pi as the USB devices)**
 A phone that drops USB, for example while installing an eSIM or rebooting,
 sometimes tries to reconnect for a few seconds and then gives up, while the
-video carries on. Roadie notices when the phone has been off USB for 10
+video carries on. Roadie notices when the phone has been off USB for 3
 seconds and does the same unplug and replug as the **USB** reset. If the
 phone still isn't back it tries again after 30 seconds, a minute, then every
 five minutes (logged hourly). A phone that is only asleep is left alone.
 
 ```
 USB gadget: phone no longer attached (state: not attached)
-USB gadget: re-enumerating on fe980000.usb (phone off USB for 10s, state "not attached"; automatic try 1)
+USB gadget: re-enumerating on fe980000.usb (phone off USB for 3s, state "not attached"; automatic try 1)
 USB gadget: phone attached (enumerated)
-USB gadget: phone back after 1 automatic re-enumeration(s), 12s off USB
+USB gadget: phone back after 1 automatic re-enumeration(s), 5s off USB
 ```
 
 **The relay stops responding on its own**

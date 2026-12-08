@@ -48,7 +48,7 @@ const (
 // (an eSIM install, a reboot) can retry for a few seconds and then give up
 // for good, leaving touch and keyboard dead until someone resets the gadget.
 // Re-enumerating with nothing attached is harmless, so tries go on, slowly.
-var reattachWaits = []time.Duration{10 * time.Second, 30 * time.Second, time.Minute, 5 * time.Minute}
+var reattachWaits = []time.Duration{3 * time.Second, 30 * time.Second, time.Minute, 5 * time.Minute}
 
 // reattachLogEvery: once tries are reattachWaits' last apart, log one in
 // this many (hourly) rather than every one.

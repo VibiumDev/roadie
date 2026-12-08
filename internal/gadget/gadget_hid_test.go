@@ -657,15 +657,15 @@ func TestGadgetReattachesAPhoneThatGaveUp(t *testing.T) {
 		want bool
 	}{
 		{0, false},
-		{9 * time.Second, false},
-		{10 * time.Second, true}, // first try after 10 s off USB
-		{39 * time.Second, false},
-		{40 * time.Second, true}, // then 30 s later
-		{99 * time.Second, false},
-		{100 * time.Second, true}, // then a minute
-		{399 * time.Second, false},
-		{400 * time.Second, true}, // then every 5 minutes
-		{700 * time.Second, true},
+		{2 * time.Second, false},
+		{3 * time.Second, true}, // first try after 3 s off USB
+		{32 * time.Second, false},
+		{33 * time.Second, true}, // then 30 s later
+		{92 * time.Second, false},
+		{93 * time.Second, true}, // then a minute
+		{392 * time.Second, false},
+		{393 * time.Second, true}, // then every 5 minutes
+		{693 * time.Second, true},
 	} {
 		if got := at(step.at); got != step.want {
 			t.Fatalf("at %s: re-enumerated %v, want %v", step.at, got, step.want)
@@ -673,13 +673,13 @@ func TestGadgetReattachesAPhoneThatGaveUp(t *testing.T) {
 	}
 
 	fg.SetState("configured")
-	if at(701*time.Second) || g.reattaches != 0 || !g.offSince.IsZero() {
+	if at(694*time.Second) || g.reattaches != 0 || !g.offSince.IsZero() {
 		t.Fatalf("after the phone came back: tries %d, offSince %v", g.reattaches, g.offSince)
 	}
-	// A fresh drop starts the schedule again from 10 s.
+	// A fresh drop starts the schedule again from 3 s.
 	fg.SetState("not attached")
-	if at(800*time.Second) || at(809*time.Second) || !at(810*time.Second) {
-		t.Error("a second drop did not restart the schedule at 10 s")
+	if at(800*time.Second) || at(802*time.Second) || !at(803*time.Second) {
+		t.Error("a second drop did not restart the schedule at 3 s")
 	}
 }
 

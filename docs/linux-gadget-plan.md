@@ -70,7 +70,7 @@ boot → roadie-gadget.service  (oneshot, idempotent "up", no ExecStop)
   `POST /api/usb/reset`) toggles the UDC's `soft_connect`, which makes the phone
   see an unplug/replug without destroying device nodes. Roadie never does
   this on its own after an application error. It does it on its own only
-  when the phone has been off USB for 10 s (not suspended), since a phone
+  when the phone has been off USB for 3 s (not suspended), since a phone
   that gives up re-enumerating after a drop otherwise stays off until
   someone resets it; then after 30 s, 1 min and every 5 min.
 
