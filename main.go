@@ -24,6 +24,7 @@ import (
 	"github.com/VibiumDev/roadie/internal/devices"
 	"github.com/VibiumDev/roadie/internal/gadget"
 	"github.com/VibiumDev/roadie/internal/hid"
+	"github.com/VibiumDev/roadie/internal/onair"
 	"github.com/VibiumDev/roadie/internal/platform"
 	"github.com/VibiumDev/roadie/internal/remote"
 	"github.com/VibiumDev/roadie/internal/web"
@@ -371,9 +372,17 @@ func main() {
 	}
 
 	// Start the HID backend: the relay boards, or this machine's USB gadget.
+	// The event history: what happened to the phone, its video and its
+	// holds, kept across restarts (see internal/onair).
+	history := onair.OpenHistory(onair.DefaultHistoryPath())
+	history.Add("roadie_start", onair.Version())
+
 	var input hid.HIDBackend
+	var gadgetHID *gadget.GadgetHID
 	if hidBackend == hid.BackendLinuxGadget {
 		g := gadget.NewGadgetHID()
+		gadgetHID = g
+		g.OnEvent = func(kind string) { history.Add(kind, "") }
 		if gadgetAudio != nil && gadgetAudio.Mic != nil {
 			g.SetMic(gadgetAudio.Mic)
 		}
@@ -515,6 +524,33 @@ func main() {
 		log.Fatalf("station: %v", err)
 	}
 	srv.Station = stationLink(rigRun)
+	if rigRun != nil {
+		// Report to the stations' On air page.
+		rep := &onair.Reporter{History: history, Send: rigRun.Rig.SetStatus,
+			Src: onair.Sources{Device: rigRun.Rig.Devices[0].Name,
+				Video: func() string {
+					switch srv.Source.Status() {
+					case capture.StatusDisconnected:
+						return "disconnected"
+					case capture.StatusConnecting:
+						return "connecting"
+					case capture.StatusNoSignal:
+						return "no_signal"
+					}
+					return "ok"
+				},
+				Hold: func() (string, bool) {
+					_, _, hold, _, ok := rigRun.Current()
+					return hold, ok
+				}}}
+		if gadgetHID != nil {
+			rep.Src.USB = gadgetHID.USBState
+			if gadgetAudio != nil && plat == platform.PlatformAndroid {
+				rep.Src.Audio = gadgetHID.AudioStatus
+			}
+		}
+		go rep.Run(context.Background())
+	}
 	if rigRun != nil {
 		go recorder.Retry(rigRun.Rig.Policy, rigRun.Rig.Key)
 	}

@@ -214,6 +214,14 @@ type GadgetHID struct {
 	now     func() time.Time
 	softGap time.Duration // between dropping and restoring the pull-up
 
+	// OnEvent hears what happens on the link, for the event history and
+	// the station's On air page: "usb_drop" (the phone left USB or reset
+	// it on its own), "usb_reconnect_auto", "usb_audio_replug" and
+	// "usb_reset_manual". Set it before Run; it must not block.
+	OnEvent  func(kind string)
+	ownReset atomic.Int64 // unix nanoseconds of Roadie's last re-enumeration
+	audio    atomic.Value // string: AudioStatus
+
 	// reenumerated: evidence the phone has enumerated us afresh since we
 	// last saw it configured -- the Ethernet function lost carrier, or a
 	// write found no host. A replug can complete between two polls and
@@ -258,6 +266,7 @@ func newGadgetHID(paths gadgetPaths, open func(string) (reportDevice, error)) *G
 		done:         make(chan struct{}),
 	}
 	g.status.Store(hid.HIDDisconnected)
+	g.audio.Store("")
 	g.usbState.Store("")
 	g.udc.Store("")
 	g.serial.Store("")
@@ -270,6 +279,25 @@ func newGadgetHID(paths gadgetPaths, open func(string) (reportDevice, error)) *G
 // For Android, which always checks a USB audio device it sets up. Call it
 // before Run.
 func (g *GadgetHID) SetAudioCheck(seen func() time.Time) { g.audioSeen = seen }
+
+// AudioStatus says whether the phone set up the gadget's audio after it
+// last enumerated: "ok", "pending" (waiting for it), "missing" (it didn't),
+// or "" when Roadie doesn't check (SetAudioCheck) or hasn't seen an
+// enumeration since it started.
+func (g *GadgetHID) AudioStatus() string { s, _ := g.audio.Load().(string); return s }
+
+func (g *GadgetHID) event(kind string) {
+	if g.OnEvent != nil {
+		g.OnEvent(kind)
+	}
+}
+
+// ownDoing says whether a change of state follows Roadie's own
+// re-enumeration, rather than the phone's doing.
+func (g *GadgetHID) ownDoing() bool {
+	t := g.ownReset.Load()
+	return t != 0 && g.now().Sub(time.Unix(0, t)) < 5*time.Second
+}
 
 // SetMic connects the gadget microphone that SendAudio feeds.
 func (g *GadgetHID) SetMic(m micSink) {
@@ -434,6 +462,12 @@ func (g *GadgetHID) setUSBState(state string) {
 	case state == "configured":
 		g.reenumerated.Store(false)
 		log.Printf("USB gadget: phone attached (enumerated)")
+		if prev == "configured" && !g.ownDoing() {
+			g.event("usb_drop") // reset and back between two looks
+		}
+		if g.audioSeen != nil {
+			g.audio.Store("pending")
+		}
 		g.resetInputState()
 		g.cleanPending = false
 		if g.audioSeen != nil {
@@ -446,6 +480,9 @@ func (g *GadgetHID) setUSBState(state string) {
 		log.Printf("USB gadget: phone suspended the bus (asleep?)")
 	case prev == "configured":
 		log.Printf("USB gadget: phone no longer attached (state: %s)", orGone(state))
+		if !g.ownDoing() {
+			g.event("usb_drop")
+		}
 	}
 }
 
@@ -865,10 +902,12 @@ func (g *GadgetHID) ResetHID() error {
 	if udc == "" {
 		return errors.New("the USB gadget is not bound to a controller (sudo roadie-gadget up)")
 	}
-	return g.reenumerate(udc, "requested", true)
+	return g.reenumerate(udc, "requested", true, "usb_reset_manual")
 }
 
-func (g *GadgetHID) reenumerate(udc, why string, logIt bool) error {
+func (g *GadgetHID) reenumerate(udc, why string, logIt bool, kind string) error {
+	g.ownReset.Store(g.now().UnixNano())
+	g.event(kind)
 	path := g.paths.udcAttr(udc, "soft_connect")
 	if err := os.WriteFile(path, []byte("disconnect"), 0); err != nil {
 		return fmt.Errorf("re-enumerate: %w (roadie's user needs the roadie group, "+
@@ -900,6 +939,7 @@ func (g *GadgetHID) checkAudio(udc, state string) {
 	}
 	now := g.now()
 	if seen := g.audioSeen(); !seen.Before(g.audioWait) {
+		g.audio.Store("ok")
 		if g.audioReplugged {
 			log.Printf("USB gadget: phone set up audio after the replug")
 			g.audioReplugged = false
@@ -911,6 +951,7 @@ func (g *GadgetHID) checkAudio(udc, state string) {
 		return
 	}
 	g.audioWait = time.Time{}
+	g.audio.Store("missing")
 	if !g.lastAudioReplug.IsZero() && now.Sub(g.lastAudioReplug) < audioReplugEvery {
 		log.Printf("USB gadget: phone set up input but not audio again; not replugging again until %s (USB reset does it now)",
 			g.lastAudioReplug.Add(audioReplugEvery).Format("15:04:05"))
@@ -919,7 +960,7 @@ func (g *GadgetHID) checkAudio(udc, state string) {
 	}
 	g.lastAudioReplug = now
 	g.audioReplugged = true
-	if err := g.reenumerate(udc, fmt.Sprintf("phone set up input but not audio within %s", audioSetupWait), true); err != nil {
+	if err := g.reenumerate(udc, fmt.Sprintf("phone set up input but not audio within %s", audioSetupWait), true, "usb_audio_replug"); err != nil {
 		log.Printf("USB gadget: replug for audio failed: %v", err)
 	}
 }
@@ -957,7 +998,7 @@ func (g *GadgetHID) watchAttach(udc, state string) {
 	if n == len(reattachWaits) {
 		why += fmt.Sprintf("; retrying every %s, logged hourly", reattachWaits[len(reattachWaits)-1])
 	}
-	if err := g.reenumerate(udc, why, logIt); err != nil {
+	if err := g.reenumerate(udc, why, logIt, "usb_reconnect_auto"); err != nil {
 		g.logChange("reattach", "USB gadget: automatic re-enumerate failed: "+err.Error())
 		return
 	}

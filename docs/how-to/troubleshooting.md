@@ -213,6 +213,22 @@ USB gadget: phone attached (enumerated)
 USB gadget: phone back after 1 automatic re-enumeration(s), 5s off USB
 ```
 
+**What happened while nobody was looking: the event history**
+Roadie keeps a history of what happened to the phone, its video and its
+holds in `~/.local/state/roadie/events.jsonl` (the `roadie` user's home on a
+Pi), one JSON object a line, kept across restarts and reboots: `usb_drop`
+(the phone left USB or reset it on its own), `usb_reconnect_auto`,
+`usb_audio_replug`, `usb_reset_manual`, `video_lost`, `video_back`,
+`hold_start`, `hold_end` and `roadie_start`. It rotates at 5 MB into
+`events.jsonl.1`. For example, today's drops:
+
+```bash
+sudo -u roadie jq -r 'select(.kind=="usb_drop") | .t' ~roadie/.local/state/roadie/events.jsonl
+```
+
+A Roadie enrolled with a station also reports the phone's state and today's
+counts to it every few seconds, for the station's **On air** page.
+
 **The phone stops using Roadie's microphone and speaker after a drop (Android)**
 A phone that resets its USB link on its own sometimes comes back with only
 touch, keyboard and mouse, and keeps its own microphone and speaker until a
