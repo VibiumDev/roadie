@@ -19,10 +19,10 @@ func TestRigAllowlistScopes(t *testing.T) {
 		"/api/hid/ws": station.ScopeInput, "/api/mic": station.ScopeInput, "/api/rotate": station.ScopeInput,
 		"/api/hid/type": station.ScopeInput, "/api/hid/key": station.ScopeInput, "/api/hid/mouse/move": station.ScopeInput,
 		"/api/hid/mouse/click": station.ScopeInput, "/api/hid/mouse/scroll": station.ScopeInput, "/api/hid/touch": station.ScopeInput,
-		"/api/hid/release": station.ScopeInput,
-		"/session":         station.ScopeBidi,
-		"/api/settings":    station.ScopeAdmin, "/api/crop": station.ScopeAdmin, "/api/capture/reset": station.ScopeAdmin,
-		"/api/usb/reset": station.ScopeAdmin, "/api/relay/reset": station.ScopeAdmin,
+		"/api/hid/release":   station.ScopeInput,
+		"/api/capture/reset": station.ScopeInput, "/api/usb/reset": station.ScopeInput, // a driver may unstick the device
+		"/session":      station.ScopeBidi,
+		"/api/settings": station.ScopeAdmin, "/api/crop": station.ScopeAdmin, "/api/relay/reset": station.ScopeAdmin,
 	}
 	for path, scope := range want {
 		methods := []string{http.MethodGet, http.MethodPost}

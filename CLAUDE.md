@@ -57,9 +57,11 @@ both ways. All of that works and must keep working.
 - Never add a remote endpoint that runs commands, reads or writes files, or
   changes Pi configuration for non-admin tokens. User and agent tokens reach
   only an allowlist: HID input, video, audio, screenshots, MJPEG, BiDi and
-  read-only status. Settings, crop, rotate, capture settings and resets
-  (`/api/settings`, `/api/crop`, `/api/rotate`, `/api/capture/reset`,
-  `/api/usb/reset`, `/api/relay/reset`) are admin-only remotely. Admin
+  read-only status. Settings, crop, capture settings and the relay reset
+  (`/api/settings`, `/api/crop`, `/api/relay/reset`) are admin-only
+  remotely. Rotate and the video and USB resets (`/api/rotate`,
+  `/api/capture/reset`, `/api/usb/reset`) need only input: whoever drives
+  the device may unstick it (owner's call, 2026-12-08). Admin
   tokens are a separate type that user and agent tokens can never mint.
 - Per-hold rate limits on the Pi, not only in the station (for example
   200 HID events/s and 2,000 keystrokes/min).

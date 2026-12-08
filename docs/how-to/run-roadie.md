@@ -205,7 +205,7 @@ once the tunnel is up.
 On the same network the URL can be left out. The code's last group is the
 station key's fingerprint, which `roadie enroll` checks before it sends
 anything, so a spoofed station on the LAN gets nothing. `--admin` lets the
-station's admin grants through (settings, resets); by default they are
+station's admin grants through (settings, crop, relay reset); by default they are
 refused. `--record` has Roadie record every hold from that station, as a
 screenshot after each burst of input in Vibium's recording format, and
 upload it to the station's Record Store when the hold ends, where it is

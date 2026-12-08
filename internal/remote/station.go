@@ -37,8 +37,9 @@ func RigPath(name string) (string, error) {
 // rigAllowlist is what a station may reach on this Roadie, by scope, with
 // how many connections one hold may keep open on each. Everything else is
 // refused through the tunnel. The admin endpoints need the admin scope,
-// which the rig policy grants or not (`roadie enroll --admin`); the
-// resets, the shell-like pages and the local login never appear here.
+// which the rig policy grants or not (`roadie enroll --admin`). The video
+// and USB resets need only input: whoever drives the device may unstick it.
+// The shell-like pages and the local login never appear here.
 // The MJPEG stream is capped for relayed viewers (--relay-fps).
 var rigAllowlist = rig.Allowlist{
 	{Path: "/api/webrtc/signal", Scope: station.ScopeView, FirstMessage: true},
@@ -55,8 +56,8 @@ var rigAllowlist = rig.Allowlist{
 	{Path: "/api/settings", Scope: station.ScopeAdmin},
 	{Path: "/api/crop", Scope: station.ScopeAdmin},
 	{Path: "/api/rotate", Scope: station.ScopeInput}, // turning the screen is a controller's move
-	{Path: "/api/capture/reset", Scope: station.ScopeAdmin},
-	{Path: "/api/usb/reset", Scope: station.ScopeAdmin},
+	{Path: "/api/capture/reset", Scope: station.ScopeInput}, // unsticking the device is a controller's move
+	{Path: "/api/usb/reset", Scope: station.ScopeInput},
 	{Path: "/api/relay/reset", Scope: station.ScopeAdmin},
 }
 

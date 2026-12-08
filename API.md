@@ -930,7 +930,8 @@ Through the tunnel the station reaches only an allowlist of endpoints, each with
 - [`/session`](#ws-session) (`bidi`: WebDriver BiDi, relayed byte for byte, so a generic BiDi client through the station sees exactly what it would see here)
 - `/api/hid/status` (`view`)
 - the HID REST under `/api/hid/` and `/api/rotate` (`input`)
-- `/api/settings`, `/api/crop` and the resets (`admin`, which the rig policy grants only with `roadie enroll --admin`)
+- `/api/capture/reset` and `/api/usb/reset` (`input`: whoever drives the device may unstick it)
+- `/api/settings`, `/api/crop` and `/api/relay/reset` (`admin`, which the rig policy grants only with `roadie enroll --admin`)
 
 Each hold is limited to 120 requests and messages a second (burst 240), one stream, one audio and one mic socket, one BiDi socket and two HID sockets; a hold that ends closes every connection admitted on it. Text typed with `type` counts a character at a time against that limit, and each BiDi action but a `pause` counts as one. A grant through a station with a TURN server names it (`stun` and `turn` tags), and Roadie's peer connection uses those servers, so the WebRTC path works across NATs. The grant is checked on the Pi, which accepts it only when it is:
 

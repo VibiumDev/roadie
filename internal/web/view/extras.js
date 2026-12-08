@@ -117,8 +117,10 @@
   cropRequest('GET');
   shell.on('menu', function (open) { if (open) cropRequest('GET'); });
 
-  // --- Resets: hold a button. Only with admin on the device.
-  if (shell.admin()) {
+  // --- Resets: hold a button. Video and USB for anyone driving the device
+  // (the rig allows them with the input scope); Relay needs admin. On a
+  // station the role can change after load, so the rows follow the hold.
+  (function () {
     var gadget = dev.hidBackend === 'linux-gadget';
     var head = document.createElement('div');
     head.className = 'qrow divider';
@@ -189,7 +191,16 @@
     $('resetHIDBtn').title = gadget ? 'Hold: the phone sees Roadie’s ' + (named || 'USB devices') + ' unplugged and plugged back in' : 'Hold: reboots the HID board';
     var helpBtn = $('resetHelpBtn');
     helpBtn.onclick = function () { help.hidden = !help.hidden; helpBtn.setAttribute('aria-expanded', String(!help.hidden)); };
-  }
+    function showResets() {
+      var drives = shell.admin() || (shell.role() === 'drive' && !shell.observer());
+      [head, videoReset, hidReset].forEach(function (r) { r.style.display = drives ? '' : 'none'; });
+      relayReset.style.display = shell.admin() && !gadget ? '' : 'none';
+      if (!drives) help.hidden = true;
+    }
+    showResets();
+    shell.on('hold', showResets);
+    shell.on('menu', function (open) { if (open) showResets(); });
+  })();
 
   // --- The phone's own buttons, as keyboard shortcuts the phone already
   // takes from a hardware keyboard. Home is GUI+H on iOS (Cmd+H) and
