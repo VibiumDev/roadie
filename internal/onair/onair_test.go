@@ -23,7 +23,13 @@ func TestHistoryCountsTodayAcrossRestarts(t *testing.T) {
 	if n := h.Today("usb_drop"); n != 2 {
 		t.Errorf("today's drops: %d, want 2 (yesterday's doesn't count)", n)
 	}
+	if what, at := h.LastIssue(); what != "dropped off USB" || at.IsZero() {
+		t.Errorf("last issue: %q %v", what, at)
+	}
 	again := OpenHistory(path) // a restart
+	if what, _ := again.LastIssue(); what != "dropped off USB" {
+		t.Errorf("last issue after a restart: %q", what)
+	}
 	if n := again.Today("usb_drop"); n != 2 || again.Today("hold_start") != 1 {
 		t.Errorf("after a restart: drops %d holds %d", n, again.Today("hold_start"))
 	}
@@ -81,9 +87,18 @@ func TestReporterStates(t *testing.T) {
 	if d := state(); d.State != station.DeviceDeadAir || !strings.Contains(d.Note, "video") {
 		t.Errorf("no capture: %+v", d)
 	}
+	now = now.Add(videoOutAfter)
+	r.step() // gone 10 s: an outage
 	video = "ok"
 	hold = "hld_9"
 	r.step()
+	video = "disconnected"
+	r.step()
+	video = "ok"
+	r.step() // a two-second blip: not one
+	if what, _ := r.History.LastIssue(); what != "video capture disconnected" {
+		t.Errorf("last issue: %q", what)
+	}
 	hold = ""
 	r.step()
 	if r.History.Today("video_lost") != 1 || r.History.Today("hold_start") != 1 || r.History.Today("hold_end") != 1 {

@@ -15,6 +15,10 @@ import (
 	"github.com/VibiumDev/station"
 )
 
+// videoOutAfter is how long the capture must be gone to count as an
+// outage in the history.
+const videoOutAfter = 10 * time.Second
+
 // Sources is what the reporter looks at, each optional.
 type Sources struct {
 	Device string                // the device's name, as in its station id
@@ -37,6 +41,7 @@ type Reporter struct {
 	usb, video, hold     string
 	usbSince, videoSince time.Time
 	sampled              bool
+	videoOut             bool // a video outage is on record and not over
 	last                 []byte
 	lastAt               time.Time
 	host                 station.HostStatus
@@ -75,15 +80,17 @@ func (r *Reporter) step() {
 	if r.Src.Video != nil {
 		v := r.Src.Video()
 		if v != r.video || !r.sampled {
-			if r.sampled {
-				switch {
-				case r.video == "ok" && v != "ok":
-					r.History.Add("video_lost", v)
-				case r.video != "ok" && v == "ok":
-					r.History.Add("video_back", "")
-				}
+			if r.videoOut && v != "disconnected" && v != "connecting" {
+				r.History.Add("video_back", "")
+				r.videoOut = false
 			}
 			r.video, r.videoSince = v, now
+		}
+		// The capture gone for a while is an outage; the dongle's own
+		// two-second resets, and a black screen, are not.
+		if (r.video == "disconnected" || r.video == "connecting") && !r.videoOut && now.Sub(r.videoSince) >= videoOutAfter {
+			r.History.Add("video_lost", "disconnected")
+			r.videoOut = true
 		}
 	}
 	if r.Src.Hold != nil {
@@ -145,17 +152,21 @@ func (r *Reporter) Status(now time.Time) station.RigStatus {
 		}
 	}
 	if r.Src.Video != nil {
-		d.Checks = append(d.Checks, station.StatusCheck{Name: "Video", OK: r.video == "ok", Detail: strings.ReplaceAll(r.video, "_", " ")})
+		// No signal is usually the phone's screen asleep: not a fault.
+		detail := map[string]string{"ok": "picture", "no_signal": "no picture (screen asleep?)", "connecting": "starting", "disconnected": "capture disconnected"}[r.video]
+		d.Checks = append(d.Checks, station.StatusCheck{Name: "Video", OK: r.video == "ok" || r.video == "no_signal", Detail: detail})
 		if r.video == "disconnected" && d.State != station.DeviceDeadAir {
 			d.State, d.Since, d.Note = station.DeviceDeadAir, r.videoSince, "The video capture is disconnected; Roadie retries it."
 		}
 	}
 	for _, c := range []struct{ name, kind string }{
 		{"USB drops", "usb_drop"}, {"auto reconnects", "usb_reconnect_auto"}, {"audio replugs", "usb_audio_replug"},
-		{"USB resets", "usb_reset_manual"}, {"video drops", "video_lost"}, {"holds", "hold_start"},
+		{"USB resets", "usb_reset_manual"}, {"video outages", "video_lost"}, {"holds", "hold_start"},
 	} {
 		d.Counts = append(d.Counts, station.StatusCount{Name: c.name, N: r.History.Today(c.kind)})
 	}
+	d.LastIssue, d.LastIssueAt = r.History.LastIssue()
+	d.LastIssueAt = d.LastIssueAt.Truncate(time.Second)
 	return station.RigStatus{Version: r.version, Host: host, Devices: []station.DeviceStatus{d}}
 }
 

@@ -34,6 +34,15 @@ type History struct {
 	mu    sync.Mutex
 	day   string
 	today map[string]int
+	issue Event // the latest event that is a problem (issues)
+}
+
+// issues are the event kinds that are a problem with the device, in the
+// words the On air page shows.
+var issues = map[string]string{
+	"usb_drop":         "dropped off USB",
+	"usb_audio_replug": "came back without audio",
+	"video_lost":       "lost video",
 }
 
 // OpenHistory opens (or starts) the history at path and counts the events
@@ -49,8 +58,14 @@ func OpenHistory(path string) *History {
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		var e Event
-		if json.Unmarshal(sc.Bytes(), &e) == nil && e.T.Local().Format(time.DateOnly) == h.day {
+		if json.Unmarshal(sc.Bytes(), &e) != nil {
+			continue
+		}
+		if e.T.Local().Format(time.DateOnly) == h.day {
 			h.today[e.Kind]++
+		}
+		if _, ok := issues[e.Kind]; ok && !e.T.Before(h.issue.T) {
+			h.issue = e
 		}
 	}
 	return h
@@ -80,6 +95,9 @@ func (h *History) Add(kind, detail string) {
 	defer h.mu.Unlock()
 	h.rollDay(e.T)
 	h.today[kind]++
+	if _, ok := issues[kind]; ok {
+		h.issue = e
+	}
 	if h.path == "" {
 		return
 	}
@@ -98,6 +116,24 @@ func (h *History) Add(kind, detail string) {
 	}
 	f.Write(append(line, '\n'))
 	f.Close()
+}
+
+// LastIssue is the most recent problem on record, in a few words, and
+// when; empty when there is none.
+func (h *History) LastIssue() (string, time.Time) {
+	if h == nil {
+		return "", time.Time{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.issue.Kind == "" {
+		return "", time.Time{}
+	}
+	what := issues[h.issue.Kind]
+	if h.issue.Kind == "video_lost" && h.issue.Detail == "disconnected" {
+		what = "video capture disconnected"
+	}
+	return what, h.issue.T
 }
 
 // Today says how many events of a kind happened today, local time.
