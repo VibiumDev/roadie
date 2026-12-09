@@ -1496,6 +1496,18 @@ type CaptureManager struct {
 
 	mu     sync.RWMutex
 	device devices.DeviceInfo
+
+	// OnEvent hears when the capture drops ("video_drop": the dongle
+	// stopped giving frames and is reopened) and when Roadie had to reset
+	// the dongle's USB device itself ("video_reset_auto"), for the event
+	// history. Set it before Run.
+	OnEvent func(kind string)
+}
+
+func (cm *CaptureManager) event(kind string) {
+	if cm.OnEvent != nil {
+		cm.OnEvent(kind)
+	}
 }
 
 // NewCaptureManager creates a new CaptureManager.
@@ -1652,6 +1664,7 @@ func (cm *CaptureManager) Run() {
 			return
 		case "disconnect":
 			log.Printf("device %q disconnected", dev.Name)
+			cm.event("video_drop")
 			if stuck.ended(time.Since(started), time.Now()) {
 				cm.resetStuck(dev)
 			}
@@ -1724,6 +1737,7 @@ func (cm *CaptureManager) resetStuck(dev devices.DeviceInfo) {
 	}
 	cm.Buf.Clear()
 	log.Println("USB capture device reset complete")
+	cm.event("video_reset_auto")
 }
 
 // monitorCapture watches for device disconnect, shutdown, settings change, or USB reset.

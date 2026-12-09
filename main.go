@@ -249,6 +249,11 @@ func main() {
 	var shutdownFunc func()
 	var cm *capture.CaptureManager
 
+	// The event history: what happened to the phone, its video and its
+	// holds, kept across restarts (see internal/onair).
+	history := onair.OpenHistory(onair.DefaultHistoryPath())
+	history.Add("roadie_start", onair.Version())
+
 	if *source != "" {
 		// HTTP MJPEG source mode.
 		sourceType = "http"
@@ -301,6 +306,7 @@ func main() {
 		}
 
 		cm = capture.NewCaptureManager(*device, *audioDevice, buf, captureAudio)
+		cm.OnEvent = func(kind string) { history.Add(kind, "") }
 		shutdownFunc = cm.Shutdown
 
 		// Try an initial detect for the startup banner, but don't exit on failure.
@@ -372,11 +378,6 @@ func main() {
 	}
 
 	// Start the HID backend: the relay boards, or this machine's USB gadget.
-	// The event history: what happened to the phone, its video and its
-	// holds, kept across restarts (see internal/onair).
-	history := onair.OpenHistory(onair.DefaultHistoryPath())
-	history.Add("roadie_start", onair.Version())
-
 	var input hid.HIDBackend
 	var gadgetHID *gadget.GadgetHID
 	if hidBackend == hid.BackendLinuxGadget {

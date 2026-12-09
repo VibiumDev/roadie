@@ -31,10 +31,11 @@ type History struct {
 	path string
 	now  func() time.Time
 
-	mu    sync.Mutex
-	day   string
-	today map[string]int
-	issue Event // the latest event that is a problem (issues)
+	mu     sync.Mutex
+	day    string
+	today  map[string]int
+	recent map[string][]time.Time // each kind's events in the last hour, oldest first
+	issue  Event                  // the latest event that is a problem (issues)
 }
 
 // issues are the event kinds that are a problem with the device, in the
@@ -48,7 +49,7 @@ var issues = map[string]string{
 // OpenHistory opens (or starts) the history at path and counts the events
 // already there from today.
 func OpenHistory(path string) *History {
-	h := &History{path: path, now: time.Now, today: map[string]int{}}
+	h := &History{path: path, now: time.Now, today: map[string]int{}, recent: map[string][]time.Time{}}
 	h.day = h.now().Format(time.DateOnly)
 	f, err := os.Open(path)
 	if err != nil {
@@ -63,6 +64,9 @@ func OpenHistory(path string) *History {
 		}
 		if e.T.Local().Format(time.DateOnly) == h.day {
 			h.today[e.Kind]++
+		}
+		if h.now().Sub(e.T) < time.Hour {
+			h.recent[e.Kind] = append(h.recent[e.Kind], e.T)
 		}
 		if _, ok := issues[e.Kind]; ok && !e.T.Before(h.issue.T) {
 			h.issue = e
@@ -95,6 +99,7 @@ func (h *History) Add(kind, detail string) {
 	defer h.mu.Unlock()
 	h.rollDay(e.T)
 	h.today[kind]++
+	h.recent[kind] = append(h.recent[kind], e.T)
 	if _, ok := issues[kind]; ok {
 		h.issue = e
 	}
@@ -145,6 +150,23 @@ func (h *History) Today(kind string) int {
 	defer h.mu.Unlock()
 	h.rollDay(h.now())
 	return h.today[kind]
+}
+
+// LastHour says how many events of a kind happened in the last hour.
+func (h *History) LastHour(kind string) int {
+	if h == nil {
+		return 0
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ts := h.recent[kind]
+	cut := h.now().Add(-time.Hour)
+	i := 0
+	for i < len(ts) && !ts[i].After(cut) {
+		i++
+	}
+	h.recent[kind] = ts[i:]
+	return len(ts) - i
 }
 
 func (h *History) rollDay(t time.Time) {

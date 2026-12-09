@@ -118,3 +118,43 @@ func TestDescribeThrottled(t *testing.T) {
 		}
 	}
 }
+
+func TestVideoDropsLastHour(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	now := time.Now()
+	h := OpenHistory(path)
+	h.now = func() time.Time { return now }
+	r := &Reporter{Src: Sources{Device: "phone", Video: func() string { return "ok" }}, History: h}
+	drops := func(st station.RigStatus) float64 {
+		for _, m := range st.Metrics {
+			if m.Name == "Video drops" {
+				return m.Value
+			}
+		}
+		return -1
+	}
+	h.Add("video_drop", "")
+	h.Add("video_drop", "")
+	if st := r.Status(now); drops(st) != 2 || st.Devices[0].Warn != "" {
+		t.Errorf("two drops: %v, warn %q", drops(st), st.Devices[0].Warn)
+	}
+	h.Add("video_drop", "")
+	st := r.Status(now)
+	if drops(st) != 3 || st.Devices[0].Warn != "video dropped 3 times in the last hour" {
+		t.Errorf("three drops: %v, warn %q", drops(st), st.Devices[0].Warn)
+	}
+	// A restart keeps the hour's drops.
+	again := OpenHistory(path)
+	again.now = func() time.Time { return now }
+	if n := again.LastHour("video_drop"); n != 3 {
+		t.Errorf("after a restart: %d drops in the last hour", n)
+	}
+	// An hour on, they no longer count, but today's total still does.
+	now = now.Add(time.Hour + time.Second)
+	if st := r.Status(now); drops(st) != 0 || st.Devices[0].Warn != "" {
+		t.Errorf("an hour later: %v, warn %q", drops(st), st.Devices[0].Warn)
+	}
+	if n := h.Today("video_drop"); n != 3 && now.Format(time.DateOnly) == time.Now().Format(time.DateOnly) {
+		t.Errorf("today: %d", n)
+	}
+}

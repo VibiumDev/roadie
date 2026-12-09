@@ -21,6 +21,11 @@ import (
 // outage in the history.
 const videoOutAfter = 10 * time.Second
 
+// videoDropsWarn is how many times in an hour the capture may drop before
+// the device is a warning on On air. Each drop is a blackout of a couple
+// of seconds; a good dongle has none for days.
+const videoDropsWarn = 3
+
 // Sources is what the reporter looks at, each optional.
 type Sources struct {
 	Device string                // the device's name, as in its station id
@@ -170,13 +175,24 @@ func (r *Reporter) Status(now time.Time) station.RigStatus {
 	}
 	for _, c := range []struct{ name, kind string }{
 		{"USB drops", "usb_drop"}, {"auto reconnects", "usb_reconnect_auto"}, {"audio replugs", "usb_audio_replug"},
-		{"USB resets", "usb_reset_manual"}, {"video outages", "video_lost"}, {"holds", "hold_start"},
+		{"USB resets", "usb_reset_manual"}, {"video drops", "video_drop"}, {"video outages", "video_lost"},
+		{"video resets", "video_reset_auto"}, {"holds", "hold_start"},
 	} {
 		d.Counts = append(d.Counts, station.StatusCount{Name: c.name, N: r.History.Today(c.kind)})
 	}
 	d.LastIssue, d.LastIssueAt = r.History.LastIssue()
 	d.LastIssueAt = d.LastIssueAt.Truncate(time.Second)
 	var metrics []station.StatusMetric
+	if r.Src.Video != nil {
+		// Brief capture drops: the dongle stops giving frames and is
+		// reopened. Counted over the last hour, charted, and a warning when
+		// they come often.
+		n := r.History.LastHour("video_drop")
+		metrics = append(metrics, station.StatusMetric{Name: "Video drops", Value: float64(n), Unit: "/h"})
+		if n >= videoDropsWarn {
+			d.Warn = fmt.Sprintf("video dropped %d times in the last hour", n)
+		}
+	}
 	if l, ok := load1(); ok {
 		// The one-minute load as a share of the cores: 100% is every core busy.
 		metrics = append(metrics, station.StatusMetric{Name: "CPU", Value: math.Round(l / float64(runtime.NumCPU()) * 100), Unit: "%"})
