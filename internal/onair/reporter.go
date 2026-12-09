@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -177,7 +178,8 @@ func (r *Reporter) Status(now time.Time) station.RigStatus {
 	d.LastIssueAt = d.LastIssueAt.Truncate(time.Second)
 	var metrics []station.StatusMetric
 	if l, ok := load1(); ok {
-		metrics = append(metrics, station.StatusMetric{Name: "CPU load", Value: l})
+		// The one-minute load as a share of the cores: 100% is every core busy.
+		metrics = append(metrics, station.StatusMetric{Name: "CPU", Value: math.Round(l / float64(runtime.NumCPU()) * 100), Unit: "%"})
 	}
 	if r.Src.Frames != nil {
 		if n := r.Src.Frames(); r.framesAt.IsZero() || n < r.frames {
