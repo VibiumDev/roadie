@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"runtime/debug"
@@ -26,6 +27,7 @@ type Sources struct {
 	Audio  func() string         // the gadget's AudioStatus; nil when not checked
 	Video  func() string         // "ok", "no_signal", "connecting" or "disconnected"
 	Hold   func() (string, bool) // the hold on the device, if any
+	Frames func() uint64         // frames captured so far, for the rate
 }
 
 // Reporter samples the rig every second, records what changed in the
@@ -45,7 +47,10 @@ type Reporter struct {
 	last                 []byte
 	lastAt               time.Time
 	host                 station.HostStatus
-	hostAt               time.Time
+	hostAt, tempAt       time.Time
+	frames               uint64 // the frame count at framesAt, for the rate
+	framesAt             time.Time
+	fps                  float64
 	version              string
 }
 
@@ -108,11 +113,14 @@ func (r *Reporter) step() {
 	r.sampled = true
 	if now.Sub(r.hostAt) >= 30*time.Second {
 		r.host, r.hostAt = readHost(), now
+	} else if now.Sub(r.tempAt) >= 5*time.Second {
+		r.host.TempC, r.tempAt = readTemp(), now
 	}
 	st := r.Status(now)
-	// Uptime moves every second; it alone is no reason to send.
+	// Uptime, temperature and the charted numbers move all the time; they
+	// ride along with the next report rather than cause one.
 	cmp := st
-	cmp.Host.UptimeS = 0
+	cmp.Host.UptimeS, cmp.Host.TempC, cmp.Metrics = 0, 0, nil
 	data, _ := json.Marshal(cmp)
 	if r.Send != nil && (!bytes.Equal(data, r.last) || now.Sub(r.lastAt) >= r.Every) {
 		r.Send(st)
@@ -167,7 +175,22 @@ func (r *Reporter) Status(now time.Time) station.RigStatus {
 	}
 	d.LastIssue, d.LastIssueAt = r.History.LastIssue()
 	d.LastIssueAt = d.LastIssueAt.Truncate(time.Second)
-	return station.RigStatus{Version: r.version, Host: host, Devices: []station.DeviceStatus{d}}
+	var metrics []station.StatusMetric
+	if l, ok := load1(); ok {
+		metrics = append(metrics, station.StatusMetric{Name: "CPU load", Value: l})
+	}
+	if r.Src.Frames != nil {
+		if n := r.Src.Frames(); r.framesAt.IsZero() || n < r.frames {
+			r.frames, r.framesAt = n, now
+		} else if dt := now.Sub(r.framesAt); dt >= 5*time.Second {
+			r.fps = float64(n-r.frames) / dt.Seconds()
+			r.frames, r.framesAt = n, now
+		}
+		if !r.framesAt.Equal(now) || r.fps > 0 {
+			metrics = append(metrics, station.StatusMetric{Name: "Video", Value: math.Round(r.fps*10) / 10, Unit: "fps"})
+		}
+	}
+	return station.RigStatus{Version: r.version, Host: host, Devices: []station.DeviceStatus{d}, Metrics: metrics}
 }
 
 func orNone(s string) string {
@@ -210,16 +233,33 @@ func uptime() int64 {
 	return int64(f)
 }
 
+// load1 is the one-minute load average.
+func load1() (float64, bool) {
+	b, err := os.ReadFile("/proc/loadavg")
+	if err != nil {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(strings.Fields(string(b) + " x")[0], 64)
+	return f, err == nil
+}
+
+func readTemp() float64 {
+	b, err := os.ReadFile("/sys/class/thermal/thermal_zone0/temp")
+	if err != nil {
+		return 0
+	}
+	mc, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		return 0
+	}
+	return float64((mc + 500) / 1000)
+}
+
 // readHost reads what changes slowly: the temperature (to the degree, so
 // small swings aren't news), the OS release, and the Pi firmware's
 // throttling flags when vcgencmd can tell.
 func readHost() station.HostStatus {
-	var h station.HostStatus
-	if b, err := os.ReadFile("/sys/class/thermal/thermal_zone0/temp"); err == nil {
-		if mc, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
-			h.TempC = float64((mc + 500) / 1000)
-		}
-	}
+	h := station.HostStatus{TempC: readTemp()}
 	if b, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
 		h.OS = strings.TrimSpace(string(b))
 	}

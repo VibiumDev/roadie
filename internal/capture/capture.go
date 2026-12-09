@@ -111,6 +111,13 @@ func (fb *FrameBuffer) Viewers() int { return int(fb.viewers.Load()) }
 // SetFPS sets the target framerate.
 func (fb *FrameBuffer) SetFPS(n int) { fb.fps.Store(int32(n)) }
 
+// FrameCount is how many frames have been captured since Roadie started.
+func (fb *FrameBuffer) FrameCount() uint64 {
+	fb.Mu.RLock()
+	defer fb.Mu.RUnlock()
+	return fb.rawSeq
+}
+
 // FPS returns the target framerate. Defaults to 30 if never set.
 func (fb *FrameBuffer) FPS() int {
 	v := int(fb.fps.Load())

@@ -542,7 +542,8 @@ func main() {
 				Hold: func() (string, bool) {
 					_, _, hold, _, ok := rigRun.Current()
 					return hold, ok
-				}}}
+				},
+				Frames: buf.FrameCount}}
 		if gadgetHID != nil {
 			rep.Src.USB = gadgetHID.USBState
 			if gadgetAudio != nil && plat == platform.PlatformAndroid {
