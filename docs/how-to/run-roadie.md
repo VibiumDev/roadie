@@ -34,14 +34,20 @@ journalctl -u roadie --since "1 hour ago"
 journalctl -u roadie -b                  # since the Pi started
 ```
 
-Raspberry Pi OS keeps the log in memory only, so it starts afresh at every
-boot. To keep it across reboots:
+Raspberry Pi OS keeps the log in memory only, so it would start afresh at
+every boot. `setup/machine-setup` keeps it on the SD card instead, up to
+200 MB. On a Pi set up before that, or by hand:
 
 ```bash
 sudo mkdir -p /etc/systemd/journald.conf.d
-printf '[Journal]\nStorage=persistent\n' | sudo tee /etc/systemd/journald.conf.d/persistent.conf
+printf '[Journal]\nStorage=persistent\nSystemMaxUse=200M\n' | sudo tee /etc/systemd/journald.conf.d/50-roadie-persistent.conf
 sudo systemctl restart systemd-journald
+sudo journalctl --flush
 ```
+
+The last line moves what is in memory to the card; without it journald
+keeps writing to memory until the next boot. `journalctl --list-boots`
+lists more than one boot once it works.
 
 ## Change its flags
 
