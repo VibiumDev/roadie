@@ -4,6 +4,7 @@
 # On the Pi, as your own user (not root; it uses sudo, and Roadie runs as the roadie account):
 #
 #   curl -fsSL https://raw.githubusercontent.com/VibiumDev/roadie/main/setup/machine-setup -o machine-setup
+#   bash machine-setup              # in a terminal: asks what it needs, then installs
 #   bash machine-setup --gadget     # the Pi 4 itself drives the phone over USB-C
 #   bash machine-setup --boards     # the RP2040 relay and HID boards drive the target
 #
@@ -41,6 +42,7 @@ NAME=""
 PORT=8080
 DEVICE=()   # roadie's device flags, as given: --label, --model, --device-name, --os-version
 DIR="$HOME/Projects/roadie"
+DIR_GIVEN=0
 BRANCH=main
 NETWORK=1
 DEV=0
@@ -48,7 +50,7 @@ UPGRADE=1
 REBOOT=1
 DRY_RUN=0
 
-usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -58,7 +60,7 @@ while [ $# -gt 0 ]; do
 		--name) NAME=${2:?--name needs a value}; shift 2 ;;
 		--port) PORT=${2:?--port needs a value}; shift 2 ;;
 		--label|--model|--device-name|--os-version) DEVICE+=("$1" "${2:?$1 needs a value}"); shift 2 ;;
-		--dir) DIR=${2:?--dir needs a value}; shift 2 ;;
+		--dir) DIR=${2:?--dir needs a value}; DIR_GIVEN=1; shift 2 ;;
 		--branch) BRANCH=${2:?--branch needs a value}; shift 2 ;;
 		--no-network) NETWORK=0; shift ;;
 		--dev) DEV=1; shift ;;
@@ -143,10 +145,6 @@ PY
 }
 
 # ---- checks ------------------------------------------------------------------
-if [ -z "$MODE" ]; then
-	echo "Say which hardware drives the target: --gadget or --boards (see --help)." >&2
-	exit 2
-fi
 if [ "$(id -u)" -eq 0 ]; then
 	echo "Run this as your own user, not as root; it uses sudo itself." >&2
 	exit 1
@@ -177,22 +175,447 @@ if [ -n "$HERE" ] && [ -f "$HERE/go.mod" ] && grep -q '^module github.com/Vibium
 	IN_CHECKOUT=1
 fi
 
-MODEL=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null || echo "unknown machine")
+MODEL=$({ tr -d '\0' < /proc/device-tree/model; } 2>/dev/null || echo "unknown machine")
 OS=$(. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-unknown OS}")
 
-echo
-echo "🎸 Roadie machine set-up"
-echo "======================="
-echo "Machine:   $MODEL"
-echo "OS:        $OS"
-echo "Hardware:  $([ "$MODE" = gadget ] && echo "linux-gadget (this Pi's USB-C port drives the phone)" || echo "RP2040 relay and HID boards")"
-echo "Run by:    $USER_NAME (roadie.service runs as the roadie account)"
-echo "Checkout:  $DIR$([ "$IN_CHECKOUT" = 1 ] && echo " (this one, not pulled)")"
-echo "Roadie:    --platform $PLATFORM --name $NAME --port $PORT"
-[ ${#DEVICE[@]} -gt 0 ] && echo "Device:    $(device_args)"
-[ "$MODE" = gadget ] && echo "Network:   $([ "$NETWORK" = 1 ] && echo "phone gets internet through this Pi's Ethernet" || echo "not shared with the phone")"
-[ "$DEV" = 1 ] && echo "Extras:    test tooling (make setup)"
-[ "$DRY_RUN" = 1 ] && echo "Dry run:   printing commands only"
+DEFAULTS=${DESTDIR:-}/etc/default/roadie   # DESTDIR: another root, for gadget/test_install
+INSTALLED=0   # an earlier run wrote roadie's arguments; this one is an update
+EXISTING=""
+if [ -f "$DEFAULTS" ] && grep -q '^ROADIE_ARGS=' "$DEFAULTS"; then
+	INSTALLED=1
+	EXISTING=$(sed -n 's/^ROADIE_ARGS="\(.*\)"$/\1/p' "$DEFAULTS" | tail -1)
+fi
+
+# ---- questions ---------------------------------------------------------------
+# With neither --gadget nor --boards, in a terminal: ask, then carry on as if
+# the answers had been options. The questions come first, so the install that
+# follows needs nobody -- except for a station's enrollment code, which lasts
+# 15 minutes and so is asked for at the end.
+
+WIZARD=0
+STARTED=0          # past "Start?": Ctrl-C no longer means nothing was changed
+STATION=0
+STATION_URL=""
+STATION_RECORD=0
+STATION_ADMIN=0
+KEY=""
+ERR=""
+STTY=""
+A="" D="" R=""     # one accent colour, dim, and reset
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+	A=$'\033[36m' D=$'\033[2m' R=$'\033[0m'
+fi
+BAR="${D}│${R}"
+# The questions are drawn in place, which needs a terminal that understands
+# escape sequences; without one they are numbered lists and typed answers.
+KEYS=0
+[ -t 0 ] && [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && KEYS=1
+ESC_WAIT=1         # for the rest of an arrow key; bash 3 waits whole seconds only
+[ "${BASH_VERSINFO[0]}" -ge 4 ] && ESC_WAIT=0.05
+
+cancelled() {
+	[ -n "$STTY" ] && stty "$STTY" 2>/dev/null
+	if [ "$KEYS" = 1 ]; then
+		printf '\r\033[J\033[?25h\033[?7h%s  %s\n' "${D}└${R}" "Set-up cancelled; nothing was changed."
+	else
+		printf '\nSet-up cancelled; nothing was changed.\n'
+	fi
+	exit 130
+}
+
+# readkey: one key press into KEY: up, down, left, right, enter, tab, esc, or
+# the character itself.
+readkey() {
+	local c rest=""
+	IFS= read -rsn1 c || cancelled
+	case "$c" in
+		'') KEY=enter ;;
+		$'\t') KEY=tab ;;
+		$'\033')
+			IFS= read -rsn2 -t "$ESC_WAIT" rest || true
+			case "$rest" in
+				'[A'|OA) KEY=up ;;
+				'[B'|OB) KEY=down ;;
+				'[C'|OC) KEY=right ;;
+				'[D'|OD) KEY=left ;;
+				*) KEY=esc ;;
+			esac ;;
+		*) KEY=$c ;;
+	esac
+}
+
+# choose VAR QUESTION LABEL DEFAULT "value|text|hint"...: one from a list. Up
+# and down (or k and j) move, a digit jumps, Enter takes it. The list then
+# folds away into one "LABEL: text" line.
+choose() {
+	local var=$1 q=$2 title=$3 idx=$4
+	shift 4
+	local n=$# i reply value text hint
+	local values=() texts=() hints=()
+	for reply in "$@"; do
+		IFS='|' read -r value text hint <<<"$reply"
+		values+=("$value")
+		texts+=("${text:-$value}")
+		hints+=("$hint")
+	done
+	if [ "$KEYS" = 1 ]; then
+		printf '\033[?7l\033[?25l%s  %s\n' "${A}◆${R}" "$q"
+		while :; do
+			for ((i = 0; i < n; i++)); do
+				if [ "$i" = "$idx" ]; then
+					printf '\r\033[2K%s  %s %s%s\n' "$BAR" "${A}●${R}" "${texts[i]}" "${hints[i]:+  ${D}${hints[i]}${R}}"
+				else
+					printf '\r\033[2K%s  %s\n' "$BAR" "${D}○ ${texts[i]}${hints[i]:+  ${hints[i]}}${R}"
+				fi
+			done
+			printf '\r\033[2K%s  %s' "${D}└${R}" "${D}↑/↓ or 1-$n, then Enter${R}"
+			readkey
+			case "$KEY" in
+				enter) break ;;
+				up|k) idx=$(((idx + n - 1) % n)) ;;
+				down|j) idx=$(((idx + 1) % n)) ;;
+				[1-9]) [ "$KEY" -le "$n" ] && idx=$((KEY - 1)) ;;
+			esac
+			printf '\r\033[%dA' "$n"
+		done
+		printf '\r\033[%dA\033[J\033[?25h\033[?7h' "$((n + 1))"
+		printf '%s  %s %s\n' "${D}◇${R}" "${D}${title}:${R}" "${texts[idx]}"
+	else
+		echo "$q"
+		for ((i = 0; i < n; i++)); do
+			printf '  %d) %s%s\n' "$((i + 1))" "${texts[i]}" "${hints[i]:+  (${hints[i]})}"
+		done
+		while :; do
+			printf '%s [%d]: ' "$title" "$((idx + 1))"
+			IFS= read -r reply || cancelled
+			[ -z "$reply" ] && break
+			if [[ "$reply" =~ ^[1-9]$ ]] && [ "$reply" -le "$n" ]; then
+				idx=$((reply - 1))
+				break
+			fi
+			echo "  Type a number from 1 to $n."
+		done
+	fi
+	printf -v "$var" '%s' "${values[idx]}"
+}
+
+# yesno VAR QUESTION DEFAULT [YES NO [HINT]]: 1 for yes, 0 for no. Left, right
+# or Tab switch, y and n jump, Enter takes it. YES and NO are what the two are
+# called; HINT is a few words after the question.
+yesno() {
+	local var=$1 q=$2 yes=$3 y=${4:-Yes} no=${5:-No} hint=${6:-} reply
+	if [ "$KEYS" = 1 ]; then
+		printf '\033[?7l\033[?25l%s  %s%s\n' "${A}◆${R}" "$q" "${hint:+  ${D}${hint}${R}}"
+		while :; do
+			if [ "$yes" = 1 ]; then
+				printf '\r\033[2K%s  %s %s  %s' "$BAR" "${A}●${R}" "$y" "${D}○ ${no}${R}"
+			else
+				printf '\r\033[2K%s  %s  %s %s' "$BAR" "${D}○ ${y}${R}" "${A}●${R}" "$no"
+			fi
+			readkey
+			case "$KEY" in
+				enter) break ;;
+				left|right|up|down|tab|h|l) yes=$((1 - yes)) ;;
+				y|Y) yes=1 ;;
+				n|N) yes=0 ;;
+			esac
+		done
+		printf '\r\033[1A\033[J\033[?25h\033[?7h'
+		printf '%s  %s %s\n' "${D}◇${R}" "${D}${q}${R}" "$([ "$yes" = 1 ] && echo "$y" || echo "$no")"
+	else
+		while :; do
+			printf '%s%s [%s]: ' "$q" "${hint:+ ($hint)}" "$([ "$yes" = 1 ] && echo Y/n || echo y/N)"
+			IFS= read -r reply || cancelled
+			case "$reply" in
+				'') break ;;
+				[yY]*) yes=1; break ;;
+				[nN]*) yes=0; break ;;
+			esac
+		done
+	fi
+	printf -v "$var" '%s' "$yes"
+}
+
+# ask VAR QUESTION LABEL HINT EXAMPLE START [CHECK [EMPTY]]: a typed answer.
+# EXAMPLE shows dimmed until a key is typed; START is there to edit. Enter
+# with nothing typed leaves it empty, shown as EMPTY. An answer that CHECK
+# refuses stays to be corrected, with CHECK's reason (ERR) under it.
+ask() {
+	local var=$1 q=$2 title=$3 hint=$4 example=$5 buf=$6 check=${7:-} empty=${8:-not set} err="" reply
+	if [ "$KEYS" = 1 ]; then
+		printf '\033[?7l%s  %s%s\n' "${A}◆${R}" "$q" "${hint:+  ${D}${hint}${R}}"
+		while :; do
+			[ -n "$err" ] && printf '\n\r\033[2K%s  %s\033[1A' "${D}└${R}" "$err"
+			if [ -z "$buf" ] && [ -n "$example" ]; then
+				printf '\r\033[2K%s  %s\r\033[3C' "$BAR" "${D}${example}${R}"
+			else
+				printf '\r\033[2K%s  %s' "$BAR" "$buf"
+			fi
+			if ! IFS= read -rsn1 reply; then
+				# The terminal went away: before "Start?" that ends it, after
+				# it the question is skipped.
+				[ "$STARTED" = 0 ] && cancelled
+				buf=""
+				break
+			fi
+			case "$reply" in
+				'')
+					buf=$(printf '%s' "$buf" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+					[ -z "$buf" ] || [ -z "$check" ] || "$check" "$buf" && break
+					err=$ERR ;;
+				$'\177'|$'\b') buf=${buf%?} ;;
+				$'\025') buf="" ;;
+				$'\033') IFS= read -rsn2 -t "$ESC_WAIT" reply || true ;;   # an arrow key: nothing to move to
+				[[:cntrl:]]) ;;
+				*) buf+=$reply ;;
+			esac
+		done
+		printf '\r\033[1A\033[J\033[?7h'
+		printf '%s  %s %s\n' "${D}◇${R}" "${D}${title}:${R}" "${buf:-${D}${empty}${R}}"
+	else
+		while :; do
+			printf '%s%s%s: ' "$q" "${hint:+ ($hint)}" "${buf:+ [$buf]}"
+			if ! IFS= read -r reply; then
+				[ "$STARTED" = 0 ] && cancelled
+				echo
+				buf=""
+				break
+			fi
+			reply=$(printf '%s' "$reply" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+			[ -n "$reply" ] && buf=$reply
+			[ -z "$buf" ] || [ -z "$check" ] || "$check" "$buf" && break
+			echo "  $ERR"
+			buf=""
+		done
+	fi
+	printf -v "$var" '%s' "$buf"
+}
+
+check_text() {
+	[[ "$1" == *[\'\"\\\|\&]* ]] || return 0
+	ERR="It cannot contain quotes, \\, | or &."
+	return 1
+}
+check_device_name() {
+	[[ "$1" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] && return 0
+	ERR="1 to 32 lowercase letters, digits, _ or -, starting with a letter."
+	return 1
+}
+check_station_url() {
+	[[ "$1" =~ ^https://[A-Za-z0-9._:/-]+$ ]] && return 0
+	ERR="A station's address starts with https://"
+	return 1
+}
+check_code() {
+	[[ "$1" =~ ^[A-Za-z0-9-]+$ ]] && return 0
+	ERR="A code looks like ABCD-1234-7F3A."
+	return 1
+}
+
+# slug TEXT: TEXT as a device name ("Galaxy S21 #3" gives galaxy_s21_3), or
+# nothing when it would not make one.
+slug() {
+	local s
+	s=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9]\{1,\}/_/g' -e 's/^_//' -e 's/_$//' | cut -c1-32)
+	[[ "$s" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] && printf '%s' "$s"
+}
+
+questions() {
+	local have="" def go label model devname osver="" empty="not set"
+	local thing=phone example="Galaxy S21 #3" version=15
+	WIZARD=1
+	STTY=$(stty -g 2>/dev/null || true)
+	trap cancelled INT
+	echo
+	echo "${D}┌${R}  🎸 Roadie set-up"
+	echo "$BAR  ${D}$MODEL · ${OS:-unknown OS} · $(hostname)${R}"
+	echo "$BAR"
+	if [ "$INSTALLED" = 1 ]; then
+		have=rp2040
+		[[ " $EXISTING " =~ [[:space:]]--hid-backend[=[:space:]]+([a-z0-9-]+) ]] && have=${BASH_REMATCH[1]}
+		[[ " $EXISTING " =~ [[:space:]]--platform[=[:space:]]+([a-z]+) ]] && PLATFORM=${BASH_REMATCH[1]}
+		echo "$BAR  Roadie is already set up here. This updates it and keeps its settings:"
+		echo "$BAR  ${D}${EXISTING}${R}"
+	else
+		echo "$BAR  A few questions, then about ten minutes of installing."
+	fi
+	echo "$BAR  Nothing changes before \"Start?\". Ctrl-C stops."
+	[ "$DRY_RUN" = 1 ] && echo "$BAR  Dry run: the install only prints its commands."
+	echo "$BAR"
+
+	if [ "$INSTALLED" = 0 ]; then
+		def=0
+		case "$PLATFORM" in ios) def=1 ;; mac|windows|linux) def=2 ;; esac
+		choose go "What will this Roadie drive?" "Drives" "$def" \
+			"android|An Android phone" "ios|An iPhone" "computer|A computer|Mac, Windows or Linux"
+		if [ "$go" = computer ]; then
+			def=0
+			case "$PLATFORM" in windows) def=1 ;; linux) def=2 ;; esac
+			choose PLATFORM "Which kind?" "Computer" "$def" "mac|A Mac" "windows|A Windows PC" "linux|A Linux PC"
+		else
+			PLATFORM=$go
+		fi
+	fi
+	case "$PLATFORM" in
+		android) ;;
+		ios) example="iPhone 15 #1" version=18 ;;
+		*) thing=computer example="Mac mini #1" version="" ;;
+	esac
+
+	# The Pi's own port needs a Pi 4; anything else starts on the boards.
+	def=0
+	case "$MODEL" in *"Raspberry Pi 4"*) ;; *) def=1 ;; esac
+	[ "$have" = linux-gadget ] && def=0
+	[ "$have" = rp2040 ] && def=1
+	choose MODE "How does it connect to the $thing?" "Connects by" "$def" \
+		"gadget|The Pi's USB-C port|no extra boards" \
+		"boards|Two QT Py boards|flashed after this"
+
+	if [ ${#DEVICE[@]} -eq 0 ]; then
+		go=1
+		if [ "$INSTALLED" = 1 ]; then
+			empty=unchanged
+			yesno go "Rename the $thing?" 0
+		fi
+		if [ "$go" = 1 ]; then
+			ask label "Name this $thing" "Name" "Enter skips" "$example" "" check_text "$empty"
+		fi
+		if [ "$go" = 1 ] && [ -n "$label" ]; then
+			# One name gives the rest: "Galaxy S21 #3" is model "Galaxy S21"
+			# with the short name galaxy_s21_3.
+			model=$(printf '%s' "$label" | sed 's/[[:space:]]*#[0-9]\{1,\}$//')
+			devname=$(slug "$label")
+			go=0
+			[ -n "$devname" ] && yesno go "Model \"$model\", short name \"$devname\"?" 1 "Yes" "Change them"
+			if [ "$go" = 0 ]; then
+				ask model "Model?" "Model" "Enter skips" "" "$model" check_text
+				ask devname "Short name?" "Short name" "lowercase letters, digits, _ or -" "" "$devname" check_device_name
+				ask osver "OS version?" "OS version" "Enter skips" "$version" "" check_text
+			fi
+			DEVICE+=(--label "$label")
+			[ -n "$model" ] && DEVICE+=(--model "$model")
+			[ -n "$devname" ] && DEVICE+=(--device-name "$devname")
+			[ -n "$osver" ] && DEVICE+=(--os-version "$osver")
+		fi
+	fi
+
+	if [ "$MODE" = gadget ] && [ "$NETWORK" = 1 ]; then
+		yesno NETWORK "Share the Pi's internet with the $thing?" 1
+	fi
+
+	yesno STATION "Join a Vibium Station?" 0 "Yes" "No" "to use it from anywhere"
+	if [ "$STATION" = 1 ]; then
+		ask STATION_URL "Station address?" "Station" "Enter finds one on this network" "https://station.example" "" check_station_url "the one on this network"
+		yesno STATION_RECORD "Record its sessions?" 0
+		yesno STATION_ADMIN "Let its admins change settings?" 0
+		echo "$BAR  ${D}Its code is asked for at the end; a code lasts 15 minutes.${R}"
+	fi
+}
+
+# device_value FLAG: FLAG's value among the device flags given or answered.
+device_value() {
+	local i
+	for ((i = 0; i < ${#DEVICE[@]}; i += 2)); do
+		[ "${DEVICE[i]}" = "$1" ] && printf '%s' "${DEVICE[i + 1]}"
+	done
+}
+
+# plan: what the answers add up to, in words.
+plan() {
+	local what via v
+	case "$PLATFORM" in
+		android) what="an Android phone" ;;
+		ios) what="an iPhone" ;;
+		mac) what="a Mac" ;;
+		windows) what="a Windows PC" ;;
+		*) what="a Linux PC" ;;
+	esac
+	via="the Pi's USB-C port"
+	[ "$MODE" = boards ] && via="two QT Py boards"
+	echo "$BAR"
+	echo "${D}◇${R}  Plan"
+	echo "$BAR  Drives:    $what, by $via"
+	if [ ${#DEVICE[@]} -gt 0 ]; then
+		v=$(device_value --label)
+		[ -n "$(device_value --model)" ] && v+="${v:+ · }model $(device_value --model)"
+		[ -n "$(device_value --device-name)" ] && v+="${v:+ · }short name $(device_value --device-name)"
+		[ -n "$(device_value --os-version)" ] && v+="${v:+ · }version $(device_value --os-version)"
+		echo "$BAR  Name:      $v"
+	fi
+	if [ "$MODE" = gadget ]; then
+		echo "$BAR  Internet:  $([ "$NETWORK" = 1 ] && echo "shared with it" || echo "not shared with it")"
+	fi
+	[ "$STATION" = 1 ] && echo "$BAR  Station:   ${STATION_URL:-the one on this network}; code asked for at the end"
+	if [ "$INSTALLED" = 1 ]; then
+		echo "$BAR  Settings:  the rest stay as they are"
+	else
+		echo "$BAR  Open it:   http://$NAME.local:$PORT/drive, when done"
+		[ -f /etc/systemd/system/roadie.service ] || [ "$REBOOT$DRY_RUN" = 00 ] || echo "$BAR  Restart:   the Pi restarts at the end"
+	fi
+	[ "$DEV" = 1 ] && echo "$BAR  Extras:    the test tooling (make setup)"
+	[ "$DRY_RUN" = 1 ] && echo "$BAR  Dry run:   only prints the commands"
+	echo "$BAR"
+	echo "$BAR  ${D}The same without the questions$([ "$STATION" = 1 ] && echo ", apart from the station"):${R}"
+	echo "$BAR  ${D}bash machine-setup $(same_command)${R}"
+	echo "$BAR"
+}
+
+# same_command: this run as options, for the next Pi or a script.
+same_command() {
+	local out="--$MODE"
+	[ "$INSTALLED" = 0 ] && out+=" --platform $PLATFORM"
+	[ "$NAME" != "$(hostname)" ] && out+=" --name $NAME"
+	[ "$PORT" != 8080 ] && out+=" --port $PORT"
+	[ ${#DEVICE[@]} -gt 0 ] && out+=" $(device_args)"
+	[ "$MODE" = gadget ] && [ "$NETWORK" = 0 ] && out+=" --no-network"
+	[ "$DIR_GIVEN" = 1 ] && out+=" --dir $DIR"
+	[ "$BRANCH" != main ] && out+=" --branch $BRANCH"
+	[ "$DEV" = 1 ] && out+=" --dev"
+	[ "$UPGRADE" = 0 ] && out+=" --no-upgrade"
+	[ "$REBOOT" = 0 ] && [ "$DRY_RUN" = 0 ] && out+=" --noreboot"
+	echo "$out"
+}
+
+if [ -z "$MODE" ]; then
+	if [ -t 0 ] && [ -t 1 ]; then
+		questions
+	else
+		echo "Say which hardware drives the target: --gadget or --boards (see --help)," >&2
+		echo "or run this in a terminal with neither, to be asked." >&2
+		exit 2
+	fi
+fi
+
+if [ "$WIZARD" = 1 ]; then
+	plan
+	go=1
+	yesno go "Start?" 1
+	if [ "$go" = 0 ]; then
+		echo "${D}└${R}  Nothing was changed."
+		exit 0
+	fi
+	if [ "$STATION" = 1 ]; then
+		echo "${D}└${R}  Installing. The station's code is asked for at the end."
+	else
+		echo "${D}└${R}  Installing. Nothing more is asked."
+	fi
+	trap - INT
+	STARTED=1
+else
+	echo
+	echo "🎸 Roadie machine set-up"
+	echo "======================="
+	echo "Machine:   $MODEL"
+	echo "OS:        $OS"
+	echo "Hardware:  $([ "$MODE" = gadget ] && echo "linux-gadget (this Pi's USB-C port drives the phone)" || echo "RP2040 relay and HID boards")"
+	echo "Run by:    $USER_NAME (roadie.service runs as the roadie account)"
+	echo "Checkout:  $DIR$([ "$IN_CHECKOUT" = 1 ] && echo " (this one, not pulled)")"
+	echo "Roadie:    --platform $PLATFORM --name $NAME --port $PORT"
+	[ ${#DEVICE[@]} -gt 0 ] && echo "Device:    $(device_args)"
+	[ "$MODE" = gadget ] && echo "Network:   $([ "$NETWORK" = 1 ] && echo "phone gets internet through this Pi's Ethernet" || echo "not shared with the phone")"
+	[ "$DEV" = 1 ] && echo "Extras:    test tooling (make setup)"
+	[ "$DRY_RUN" = 1 ] && echo "Dry run:   printing commands only"
+fi
 
 if [ "$MODE" = gadget ]; then
 	case "$MODEL" in
@@ -261,7 +684,6 @@ fi
 # /etc/default/roadie holds roadie's arguments. Written once and kept after
 # that -- except the backend, which follows the mode asked for: kept as it
 # was, a second run in the other mode would leave roadie on the wrong one.
-DEFAULTS=${DESTDIR:-}/etc/default/roadie   # DESTDIR: another root, for gadget/test_install
 BACKEND=rp2040
 [ "$MODE" = gadget ] && BACKEND=linux-gadget
 BACKEND_ARG=""
@@ -302,7 +724,7 @@ if [ "$MODE" = gadget ]; then
 	# The USB gadget, the phone's network and roadie.service, all at once.
 	opts=()
 	[ "$NETWORK" = 0 ] && opts+=(--no-network)
-	step "Set up the USB gadget (gadget/install)" sudo "$DIR/gadget/install" "${opts[@]}"
+	step "Set up the USB gadget (gadget/install)" sudo "$DIR/gadget/install" ${opts[@]+"${opts[@]}"}
 else
 	step "Install roadie into /usr/local/bin" sudo install -m 755 "$DIR/roadie" /usr/local/bin/roadie
 	step "Install and enable roadie.service (runs as the roadie account)" install_service
@@ -317,6 +739,53 @@ fi
 if [ "$DEV" = 1 ]; then
 	section "🧪 Test tooling"
 	step "make setup (browser, X server, VNC, input group)" make -C "$DIR" setup
+fi
+
+# ---- station -------------------------------------------------------------------
+# final_arg FLAG DEFAULT: FLAG's value in roadie's arguments as they now stand
+# in /etc/default/roadie, or DEFAULT.
+final_arg() {
+	python3 - "$ARGS" "$1" "$2" <<'PY' 2>/dev/null || echo "$2"
+import shlex, sys
+args = shlex.split(sys.argv[1].replace('\\"', '"'))
+flag, value = sys.argv[2], sys.argv[3]
+for i, a in enumerate(args):
+    if a == flag and i + 1 < len(args):
+        value = args[i + 1]
+    elif a.startswith(flag + "="):
+        value = a.split("=", 1)[1]
+print(value)
+PY
+}
+
+# Asked for here and not with the other questions: a code lasts 15 minutes.
+if [ "$STATION" = 1 ]; then
+	section "📡 Station"
+	echo "  On the station's Settings page, under Enroll a rig, press New enrollment code."
+	CODE=""
+	ask CODE "Enrollment code?" "Code" "Enter skips" "ABCD-1234-7F3A" "" check_code skipped
+	join=(sudo -u roadie /usr/local/bin/roadie enroll)
+	[ -n "$STATION_URL" ] && join+=("$STATION_URL")
+	if [ -n "$CODE" ]; then
+		join+=(--code "$CODE" --name "$(final_arg --name "$NAME")" --platform "$(final_arg --platform "$PLATFORM")")
+		join+=(--device-name "$(final_arg --device-name phone)")
+		v=$(final_arg --model "")
+		[ -n "$v" ] && join+=(--model "$v")
+		v=$(final_arg --os-version "")
+		[ -n "$v" ] && join+=(--os-version "$v")
+		[ "$STATION_RECORD" = 1 ] && join+=(--record)
+		[ "$STATION_ADMIN" = 1 ] && join+=(--admin)
+		if step "Join ${STATION_URL:-the station on this network}" "${join[@]}"; then
+			# Roadie connects when it starts; a first install's reboot does that.
+			if [ "$DRY_RUN" = 1 ] || systemctl is-active -q roadie.service 2>/dev/null; then
+				step "Restart roadie to connect" sudo systemctl restart roadie.service
+			fi
+		fi
+	else
+		echo "  ▸ Skipped. To join later, with a new code:"
+		echo "      ${join[*]} --code CODE"
+		echo "      sudo systemctl restart roadie"
+	fi
 fi
 
 # ---- done ------------------------------------------------------------------------

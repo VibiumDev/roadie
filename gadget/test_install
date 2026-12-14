@@ -183,6 +183,83 @@ else
 	pass "machine-setup refuses a missing mode or a bad platform"
 fi
 
+# The questions, answered in a terminal (a pty): the answers become the same
+# arguments the options give. KEYS are typed one at a time, each once the
+# screen has gone quiet; \r is Enter and \b is backspace.
+asked() { # asked KEYS...: machine-setup --dry-run with no mode, in a pty
+	DESTDIR="$ROOT" python3 - "$ms" "$@" <<'PY'
+import os, pty, select, sys, time
+
+pid, fd = pty.fork()
+if pid == 0:
+    os.environ["TERM"] = "xterm"
+    os.execvp("bash", ["bash", sys.argv[1], "--dry-run"])
+out = b""
+
+
+def pump(quiet, until=None, limit=20):
+    global out
+    start = last = time.time()
+    while time.time() - start < limit:
+        if select.select([fd], [], [], 0.05)[0]:
+            try:
+                data = os.read(fd, 65536)
+            except OSError:
+                return
+            if not data:
+                return
+            out += data
+            last = time.time()
+        elif time.time() - last > quiet and (until is None or until in out):
+            return
+
+
+pump(0.3, until="◆".encode())
+for key in sys.argv[2:]:
+    os.write(fd, key.replace("\\r", "\r").replace("\\b", "\x7f").encode())
+    pump(0.4)
+pump(1.0)
+sys.stdout.write(out.decode("utf-8", "replace"))
+PY
+}
+if command -v python3 >/dev/null; then
+	rm -f "$ROOT/etc/default/roadie"
+	# Android, the Pi's own port, a name whose model and short name are taken as offered.
+	out=$(asked '\r' 1 '\r' 'Galaxy S21 #3\r' '\r' '\r' '\r' '\r') && \
+		grep -q "ROADIE_ARGS=\"--hid-backend linux-gadget --platform android --name $(hostname) --port 8080 --auth token --label 'Galaxy S21 #3' --model 'Galaxy S21' --device-name galaxy_s21_3\"" <<<"$out" && \
+		grep -q "bash machine-setup --gadget --platform android --label 'Galaxy S21 #3' --model 'Galaxy S21' --device-name galaxy_s21_3" <<<"$out" && \
+		grep -q 'gadget/install' <<<"$out" \
+		&& pass "machine-setup asked: Android on the Pi's port, the names worked out from one" \
+		|| fail "machine-setup asked, gadget: $out"
+	# An iPhone on the boards, unnamed, joining a station: the code is asked for last.
+	out=$(asked 2 '\r' 2 '\r' '\r' y '\r' 'https://station.example\r' '\r' '\r' '\r' 'ABCD-1234-7F3A\r') && \
+		grep -q 'ROADIE_ARGS="--platform ios' <<<"$out" && ! grep -q 'gadget/install' <<<"$out" && \
+		grep -q 'roadie enroll https://station.example --code ABCD-1234-7F3A --name .* --platform ios --device-name phone' <<<"$out" \
+		&& pass "machine-setup asked: an iPhone on the boards, joined to a station at the end" \
+		|| fail "machine-setup asked, boards and station: $out"
+	# A short name that will not do stays to be corrected.
+	out=$(asked '\r' 1 '\r' 'Pixel 10a\r' n '\r' '\r' 'X\r' '\b\r' '\r' '\r' '\r' '\r') && \
+		grep -q '1 to 32 lowercase letters' <<<"$out" && grep -q -- "--model 'Pixel 10a' --device-name pixel_10a\"" <<<"$out" \
+		&& pass "machine-setup asked: a bad short name stays to be corrected" \
+		|| fail "machine-setup asked, bad short name: $out"
+	# No at "Start?" does nothing.
+	out=$(asked '\r' 1 '\r' '\r' '\r' '\r' n '\r') && \
+		grep -q 'Nothing was changed' <<<"$out" && ! grep -q 'apt-get' <<<"$out" \
+		&& pass "machine-setup asked: No at Start? changes nothing" \
+		|| fail "machine-setup asked, No at Start?: $out"
+	# On a machine already set up: fewer questions, and the arguments are kept.
+	mkdir -p "$ROOT/etc/default"
+	echo 'ROADIE_ARGS="--hid-backend linux-gadget --platform ios --port 8081"' >"$ROOT/etc/default/roadie"
+	out=$(asked '\r' '\r' '\r' '\r' '\r') && \
+		! grep -q 'What will this Roadie drive' <<<"$out" && \
+		grep -q 'Keeping /etc/default/roadie (ROADIE_ARGS="--hid-backend linux-gadget --platform ios --port 8081")' <<<"$out" \
+		&& pass "machine-setup asked on a machine already set up: arguments kept" \
+		|| fail "machine-setup asked on a machine already set up: $out"
+	rm -f "$ROOT/etc/default/roadie"
+else
+	echo "  (python3 not found: the questions were not tried)"
+fi
+
 if [ "$fails" -gt 0 ]; then
 	printf '\n  ❌ %d install check(s) failed\n' "$fails"
 	exit 1
