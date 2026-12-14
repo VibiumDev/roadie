@@ -1,8 +1,8 @@
 # How to Configure Raspberry Pi OS for Roadie
 
 Step 2 of 2, after [Install Raspberry Pi OS for Roadie](install-os.md). One
-script installs what Roadie needs, builds it, and sets the Pi up for your
-hardware.
+script asks what you are setting up, installs what Roadie needs, builds it,
+and sets the Pi up for your hardware.
 
 ## 1. Connect
 
@@ -20,7 +20,39 @@ curl -fsSL https://raw.githubusercontent.com/VibiumDev/roadie/main/setup/machine
 
 ## 3. Run it
 
-Pick the hardware that drives the target:
+```bash
+bash machine-setup
+```
+
+It asks a few questions, shows the plan, and installs when you answer
+**Start?**. Nothing changes before that, and Ctrl-C stops it.
+
+```
+◆  What will this Roadie drive?
+│  ● An Android phone
+│  ○ An iPhone
+│  ○ A computer  Mac, Windows or Linux
+└  ↑/↓ or 1-3, then Enter
+```
+
+The arrow keys or a digit move, and Enter takes the highlighted answer.
+
+| Question | What it sets |
+|---|---|
+| What will this Roadie drive? | `--platform` |
+| How does it connect to the phone? | **The Pi's USB-C port** is `--gadget`: the port is the phone's keyboard, mouse, touch, mic, speaker and Ethernet, with no boards. **Two QT Py boards** is `--boards`: the RP2040 relay and HID boards. |
+| Name this phone | `--label`, such as "Galaxy S21 #3". The model (`--model`, "Galaxy S21") and short name (`--device-name`, `galaxy_s21_3`) are worked out from it; **Change them** edits both and asks for the OS version. Enter with nothing typed leaves the phone unnamed. |
+| Share the Pi's internet with the phone? | No is `--no-network`. Asked for the Pi's USB-C port only. |
+| Join a Vibium Station? | Yes asks for the station's address, and whether to record its sessions and accept its admin grants. The enrollment code is asked for when the install is done, since a code lasts 15 minutes; Enter there skips it. See [Join a station](run-roadie.md#join-a-station). |
+
+The plan ends with the same run as one command, for the next Pi or a
+script. To try the questions without installing anything, add `--dry-run`.
+On a Pi that is already set up, it asks less: the hardware, whether to
+rename the phone, the internet sharing and the station.
+
+### Without the questions
+
+Give `--gadget` or `--boards` and nothing is asked:
 
 ```bash
 bash machine-setup --gadget    # this Pi's USB-C port is the phone's keyboard, mouse,
@@ -158,7 +190,8 @@ Recable the phone's hub to match; see
 
 ## Updating
 
-Pull, then run the script again, with the same options:
+Pull, then run the script again, with the same options, or with none to be
+asked:
 
 ```bash
 git -C ~/Projects/roadie pull --ff-only
