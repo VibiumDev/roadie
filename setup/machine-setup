@@ -250,6 +250,23 @@ step "Add $USER_NAME to roadie, audio, video, dialout and plugdev" \
 step "Install the capture dongle's udev rule" \
 	sudo install -m 644 "$DIR/board/99-roadie-capture.rules" /etc/udev/rules.d/
 
+# Raspberry Pi OS keeps the system log in memory only, so a reboot loses
+# roadie's history. Keep it on the SD card, up to 200 MB. The file is read
+# after Pi OS's 40-rpi-volatile-storage.conf, so it wins; once it exists it
+# is left alone, like the other settings.
+JOURNALD_CONF=${DESTDIR:-}/etc/systemd/journald.conf.d/50-roadie-persistent.conf
+persistent_logs() {
+	sudo mkdir -p "$(dirname "$JOURNALD_CONF")" &&
+		printf '[Journal]\nStorage=persistent\nSystemMaxUse=200M\n' | sudo tee "$JOURNALD_CONF" >/dev/null &&
+		sudo systemctl restart systemd-journald &&
+		sudo journalctl --flush # without it, journald keeps writing to memory until the next boot
+}
+if [ -f "$JOURNALD_CONF" ]; then
+	echo "  ▸ Keeping the system log across reboots ($JOURNALD_CONF)"
+else
+	step "Keep the system log across reboots, up to 200 MB ($JOURNALD_CONF)" persistent_logs
+fi
+
 if [ "$MODE" = boards ]; then
 	step "Install the HID board's udev rule" \
 		sudo install -m 644 "$DIR/board/99-roadie-hid.rules" /etc/udev/rules.d/

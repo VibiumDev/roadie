@@ -138,9 +138,17 @@ ms="$REPO/setup/machine-setup"
 out=$(DESTDIR="$ROOT" bash "$ms" --gadget --dry-run --name t1 2>&1) && \
 	grep -q 'gadget/install' <<<"$out" && grep -q 'dnsmasq-base nftables' <<<"$out" && \
 	grep -q 'ROADIE_ARGS="--hid-backend linux-gadget --platform android --name t1 --port 8080 --auth token"' <<<"$out" && \
+	grep -q 'Keep the system log across reboots' <<<"$out" && \
 	! grep -q 'flash' <<<"$out" \
-	&& pass "machine-setup --gadget: packages, gadget/install, roadie arguments" \
+	&& pass "machine-setup --gadget: packages, gadget/install, roadie arguments, persistent log" \
 	|| fail "machine-setup --gadget dry run: $out"
+mkdir -p "$ROOT/etc/systemd/journald.conf.d"
+echo '[Journal]' >"$ROOT/etc/systemd/journald.conf.d/50-roadie-persistent.conf"
+out=$(DESTDIR="$ROOT" bash "$ms" --gadget --dry-run 2>&1) && \
+	grep -q 'Keeping the system log across reboots' <<<"$out" && ! grep -q 'persistent_logs' <<<"$out" \
+	&& pass "machine-setup over a persistent log: its journald file kept" \
+	|| fail "machine-setup over a persistent log: $out"
+rm -f "$ROOT/etc/systemd/journald.conf.d/50-roadie-persistent.conf"
 out=$(DESTDIR="$ROOT" bash "$ms" --boards --dry-run --platform ios 2>&1) && \
 	grep -q '99-roadie-hid.rules' <<<"$out" && grep -q 'install.py --setup-only' <<<"$out" && \
 	grep -q 'install_service' <<<"$out" && ! grep -q 'gadget/install' <<<"$out" && \
