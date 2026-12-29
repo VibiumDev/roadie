@@ -58,6 +58,9 @@ type Reporter struct {
 	framesAt             time.Time
 	fps                  float64
 	version              string
+	hostSampler          *hostSampler
+	hostMetrics          []station.StatusMetric
+	metricsAt            time.Time
 }
 
 // Run reports until ctx ends.
@@ -121,6 +124,12 @@ func (r *Reporter) step() {
 		r.host, r.hostAt = readHost(), now
 	} else if now.Sub(r.tempAt) >= 5*time.Second {
 		r.host.TempC, r.tempAt = readTemp(), now
+	}
+	if now.Sub(r.metricsAt) >= 5*time.Second {
+		if r.hostSampler == nil {
+			r.hostSampler = newHostSampler()
+		}
+		r.hostMetrics, r.metricsAt = r.hostSampler.sample(now), now
 	}
 	st := r.Status(now)
 	// Uptime, temperature and the charted numbers move all the time; they
@@ -208,6 +217,7 @@ func (r *Reporter) Status(now time.Time) station.RigStatus {
 			metrics = append(metrics, station.StatusMetric{Name: "Video", Value: math.Round(r.fps*10) / 10, Unit: "fps"})
 		}
 	}
+	metrics = append(metrics, r.hostMetrics...)
 	return station.RigStatus{Version: r.version, Host: host, Devices: []station.DeviceStatus{d}, Metrics: metrics}
 }
 
