@@ -236,6 +236,16 @@ in an hour mark the phone as a warning. A good dongle goes days without one,
 so frequent drops usually mean a faulty dongle, USB port or cable: swap the
 dongle with one from a quiet rig to see whether the drops follow it.
 
+The same report carries the host's own numbers, read every 5 seconds, for
+the station to chart: `Memory` (MB in use, total less available), `Swap`
+(MB in use, when the host has swap), `Roadie memory` (MB the `roadie`
+process holds), `Storage` (GB used on `/`), `Disk writes` (KB/s to every
+real disk, for SD card wear) and `Uplink in` and `Uplink out` (KB/s on the
+interface of the default route; on a Pi that shares its network with the
+phone, that includes the phone's traffic).
+They come from `/proc`, `/sys` and `statfs`, so they need no extra
+privileges; a host that can't give one, such as a Mac, leaves it out.
+
 **The phone stops using Roadie's microphone and speaker after a drop (Android)**
 A phone that resets its USB link on its own sometimes comes back with only
 touch, keyboard and mouse, and keeps its own microphone and speaker until a
